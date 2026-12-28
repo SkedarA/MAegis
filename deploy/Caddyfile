@@ -1,4 +1,4 @@
-{$MAEGIS_API_HOST} {
+{$MAEGIS_CONSOLE_HOST} {
     encode zstd gzip
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -7,5 +7,5 @@
         Referrer-Policy "no-referrer"
         -Server
     }
-    reverse_proxy api:8000
+    reverse_proxy web:3000
 }

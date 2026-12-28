@@ -1,6 +1,7 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
 # dependencies
+/.pnpm-store/
 /node_modules
 /.pnp
 .pnp.*
@@ -47,3 +48,16 @@ next-env.d.ts
 /.wrangler/
 /outputs/
 /work/
+/services/*/build/
+/services/*/*.egg-info/
+/backups/
+
+*.sqlite*
+*.db
+*.db-*
+*.key
+*.zip
+*.partial
+*.dump
+*.bak
+*.log

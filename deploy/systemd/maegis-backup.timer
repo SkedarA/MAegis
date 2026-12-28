@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up MAegis daily
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+Persistent=true
+Unit=maegis-backup.service
+
+[Install]
+WantedBy=timers.target

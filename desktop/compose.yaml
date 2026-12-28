@@ -1,0 +1,59 @@
+name: maegis-desktop
+x-common: &common
+  build: ../services/api
+  image: maegis-monitor:local
+  volumes:
+    - workspace:/data
+  restart: unless-stopped
+  environment: &env
+    MAEGIS_TENANT_ID: maegis-desktop
+    MAEGIS_DESKTOP: "true"
+    MAEGIS_DESKTOP_MONITOR: "true"
+    MAEGIS_DATABASE_URL: sqlite:////data/workspace.sqlite
+    MAEGIS_WORKER_HEALTH_STALE_SECONDS: "240"
+services:
+  api:
+    <<: *common
+    volumes:
+      - workspace:/data
+      - trademarks:/osim:ro
+    environment:
+      <<: *env
+      MAEGIS_EUIPO_CLIENT_ID: ${MAEGIS_EUIPO_CLIENT_ID:-}
+      MAEGIS_EUIPO_CLIENT_SECRET: ${MAEGIS_EUIPO_CLIENT_SECRET:-}
+      MAEGIS_OWNER_EMAIL: owner@desktop.local
+      MAEGIS_ENVIRONMENT: production
+      MAEGIS_API_KEY: ${MAEGIS_API_KEY:?Set MAEGIS_API_KEY}
+    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    ports: ["127.0.0.1:3186:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health',timeout=3)"]
+      interval: 15s
+      start_interval: 2s
+      start_period: 30s
+  discovery:
+    <<: *common
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker_healthcheck"]
+      interval: 60s
+      start_interval: 5s
+      start_period: 60s
+
+  trademarks:
+    image: maegis-monitor:local
+    command: ["python", "-m", "app.osim"]
+    restart: unless-stopped
+    volumes: ["trademarks:/osim"]
+    read_only: true
+    tmpfs: ["/tmp:size=180m,noexec,nosuid"]
+    mem_limit: 480m
+    cpus: 0.6
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  trademarks:
+  workspace:

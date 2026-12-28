@@ -9,6 +9,6 @@ export async function GET(request: Request) {
     if (!response.ok) throw new Error("Audit unavailable");
     return Response.json({ mode: "live", events: body }, { headers: { "Cache-Control": "no-store" } });
   } catch {
-    return Response.json({ mode: "demo", events: [] });
+    return Response.json({ mode: "unavailable", error: "Operational API unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }

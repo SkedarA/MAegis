@@ -9,7 +9,7 @@ export async function GET(request: Request) {
     if (!response.ok) throw new Error("Brands unavailable");
     return Response.json({ mode: "live", brands: body }, { headers: { "Cache-Control": "no-store" } });
   } catch {
-    return Response.json({ mode: "demo", brands: [] });
+    return Response.json({ mode: "unavailable", error: "Operational API unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
 

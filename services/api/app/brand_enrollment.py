@@ -1,8 +1,9 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .brand_catalog import CatalogBrand, get_catalog
+from .brand_catalog import get_catalog
 from .detection import canonical_brand
+from .project_scope import new_project, preview_domains, tenant_lock, validate_scope
 from .models import AuditEvent, ProtectedBrand, SourceConnector
 
 
@@ -11,7 +12,7 @@ CONNECTOR_DEFAULTS = {
     "dns_candidates": (True, "configured"),
     "rdap_candidates": (True, "configured"),
     "urlscan": (True, "configured"),
-    "urlhaus": (True, "configured"),
+    "urlhaus": (False, "unavailable"),
     "czds": (False, "credential_required"),
 }
 
@@ -40,29 +41,30 @@ def enroll_catalog(
     monitoring_enabled: bool = True,
     actor: str = "catalog-enrollment",
 ) -> tuple[list[ProtectedBrand], list[ProtectedBrand]]:
+    tenant_lock(db, tenant_id)
     catalog = get_catalog(keys)
-    existing = {
-        brand.canonical_name: brand
-        for brand in db.scalars(select(ProtectedBrand).where(ProtectedBrand.tenant_id == tenant_id)).all()
-    }
+    # Re-running the optional seed must never edit, reactivate or recreate a
+    # project after an operator has changed its protected name or scope.
+    enrolled = {event.get("catalog_key") for event in db.scalars(
+        select(AuditEvent.payload).where(
+            AuditEvent.tenant_id == tenant_id, AuditEvent.action == "brand.catalog_enrolled"
+        )
+    )}
+    existing = set(db.scalars(select(ProtectedBrand.canonical_name).where(
+        ProtectedBrand.tenant_id == tenant_id
+    )))
     created: list[ProtectedBrand] = []
-    updated: list[ProtectedBrand] = []
     for entry in catalog:
         canonical_name = canonical_brand(entry.name)
-        brand = existing.get(canonical_name)
-        if brand:
-            brand.official_domains = list(entry.official_domains)
-            brand.trademarks = list(entry.trademarks)
-            brand.keywords = list(entry.keywords)
-            brand.permitted_variations = list(entry.permitted_variations)
-            brand.monitoring_enabled = monitoring_enabled
-            updated.append(brand)
+        if entry.key in enrolled or canonical_name in existing:
             continue
+        domains = validate_scope(preview_domains(db, tenant_id, entry.official_domains), False)
         brand = ProtectedBrand(
             tenant_id=tenant_id,
+            project=new_project(tenant_id, entry.name, "active" if monitoring_enabled else "paused"),
             name=entry.name,
             canonical_name=canonical_name,
-            official_domains=list(entry.official_domains),
+            official_domains=domains,
             trademarks=list(entry.trademarks),
             keywords=list(entry.keywords),
             permitted_variations=list(entry.permitted_variations),
@@ -70,7 +72,7 @@ def enroll_catalog(
         )
         db.add(brand)
         db.flush()
-        existing[canonical_name] = brand
+        existing.add(canonical_name)
         created.append(brand)
         db.add(
             AuditEvent(
@@ -83,4 +85,4 @@ def enroll_catalog(
             )
         )
     ensure_connectors(db, tenant_id)
-    return created, updated
+    return created, []

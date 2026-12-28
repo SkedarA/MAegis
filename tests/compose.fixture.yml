@@ -1,0 +1,10 @@
+services:
+  source-fixture:
+    image: python:3.12-slim
+    command: ["python", "-m", "http.server", "8080", "--directory", "/tmp"]
+    networks: [discovery-egress]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/')"]
+      interval: 2s
+      timeout: 3s
+      retries: 10

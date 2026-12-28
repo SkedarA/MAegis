@@ -12,14 +12,23 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
+
+  migrate:
+    build: ./services/api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      MAEGIS_DATABASE_URL: postgresql+psycopg://maegis:maegis@postgres:5432/maegis
+    depends_on:
+      postgres: { condition: service_healthy }
 
   api:
     build: ./services/api
     environment:
+      MAEGIS_TENANT_ID: ${MAEGIS_TENANT_ID:-00000000-0000-4000-8000-000000000001}
       MAEGIS_DATABASE_URL: postgresql+psycopg://maegis:maegis@postgres:5432/maegis
-      MAEGIS_API_KEY: ${MAEGIS_API_KEY:-development-only}
-      MAEGIS_CAPTURE_ENABLED: ${MAEGIS_CAPTURE_ENABLED:-false}
+      MAEGIS_API_KEY: ${MAEGIS_API_KEY:?Set MAEGIS_API_KEY in .env}
+      MAEGIS_OWNER_EMAIL: ${MAEGIS_OWNER_EMAIL:?Set MAEGIS_OWNER_EMAIL in .env}
       MAEGIS_URLHAUS_AUTH_KEY: ${MAEGIS_URLHAUS_AUTH_KEY:-}
       MAEGIS_CZDS_DIRECTORY: /data/czds
       MAEGIS_MAX_GENERATED_CANDIDATES: ${MAEGIS_MAX_GENERATED_CANDIDATES:-750}
@@ -31,13 +40,14 @@ services:
     volumes:
       - ./data/czds:/data/czds:ro
     depends_on:
-      postgres: { condition: service_healthy }
-    ports: ["8000:8000"]
+      migrate: { condition: service_completed_successfully }
+    ports: ["127.0.0.1:8000:8000"]
 
   discovery-worker:
     build: ./services/api
     command: ["python", "-m", "app.worker"]
     environment:
+      MAEGIS_TENANT_ID: ${MAEGIS_TENANT_ID:-00000000-0000-4000-8000-000000000001}
       MAEGIS_DATABASE_URL: postgresql+psycopg://maegis:maegis@postgres:5432/maegis
       MAEGIS_URLHAUS_AUTH_KEY: ${MAEGIS_URLHAUS_AUTH_KEY:-}
       MAEGIS_CZDS_DIRECTORY: /data/czds
@@ -51,7 +61,7 @@ services:
     volumes:
       - ./data/czds:/data/czds:ro
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-m", "app.worker_healthcheck"]
@@ -67,12 +77,11 @@ services:
     depends_on: [api]
     environment:
       MAEGIS_API_URL: http://api:8000
-      MAEGIS_API_KEY: ${MAEGIS_API_KEY:-development-only}
-      MAEGIS_USER_ID: ${MAEGIS_USER_ID:-local-analyst}
-      MAEGIS_USER_EMAIL: ${MAEGIS_USER_EMAIL:-analyst@maegis.local}
-      MAEGIS_USER_NAME: ${MAEGIS_USER_NAME:-Local Analyst}
-      MAEGIS_USER_ROLE: ${MAEGIS_USER_ROLE:-administrator}
-    ports: ["3000:3000"]
+      MAEGIS_API_KEY: ${MAEGIS_API_KEY:?Set MAEGIS_API_KEY in .env}
+      MAEGIS_OWNER_EMAIL: ${MAEGIS_OWNER_EMAIL:?Set MAEGIS_OWNER_EMAIL in .env}
+      MAEGIS_OWNER_PASSWORD: ${MAEGIS_OWNER_PASSWORD:?Set MAEGIS_OWNER_PASSWORD in .env}
+      MAEGIS_CONSOLE_ORIGIN: ${MAEGIS_CONSOLE_ORIGIN:-http://localhost:3000}
+    ports: ["127.0.0.1:3000:3000"]
 
   safe-capture:
     profiles: ["capture"]

@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -53,11 +53,45 @@ class AnalystAccount(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Project(Base):
+    __tablename__ = "projects"
+    initial_scan: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    market: Mapped[str] = mapped_column(String(6), default="GLOBAL", server_default="GLOBAL")
+    affiliates: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(String(36), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    status: Mapped[str] = mapped_column(String(16))
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    check_state: Mapped[str] = mapped_column(String(16), default="idle")
+    interval_minutes: Mapped[int | None] = mapped_column(Integer)
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    priority_alerts: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    check_token: Mapped[str] = mapped_column(String(36), default=new_id)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProjectTemplate(Base):
+    __tablename__ = "project_templates"
+    market: Mapped[str] = mapped_column(String(6), default="GLOBAL", server_default="GLOBAL")
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_project_template_name"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(String(36), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    protected_name: Mapped[str] = mapped_column(String(160))
+    keywords: Mapped[list[str]] = mapped_column(JSON, default=list)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class ProtectedBrand(Base):
     __tablename__ = "protected_brands"
     __table_args__ = (Index("ix_brand_tenant_name", "tenant_id", "name"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    project: Mapped[Project] = relationship()
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     canonical_name: Mapped[str] = mapped_column(String(160), nullable=False)
     official_domains: Mapped[list[str]] = mapped_column(JSON, default=list)
@@ -84,7 +118,7 @@ class SourceConnector(Base):
 
 class Observation(Base):
     __tablename__ = "observations"
-    __table_args__ = (UniqueConstraint("tenant_id", "source", "raw_hash", name="uq_observation_dedupe"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "brand_id", "domain", "source", "raw_hash", name="uq_observation_dedupe"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     brand_id: Mapped[str | None] = mapped_column(ForeignKey("protected_brands.id"), nullable=True)
@@ -113,7 +147,14 @@ class Candidate(Base):
 
 class Incident(Base):
     __tablename__ = "incidents"
-    __table_args__ = (Index("ix_incident_queue", "tenant_id", "status", "severity", "created_at"),)
+    __table_args__ = (
+        Index("ix_incident_queue", "tenant_id", "status", "severity", "created_at"),
+        Index("uq_open_candidate", "tenant_id", "brand_id", "candidate_id", unique=True,
+              postgresql_where=text("status NOT IN ('CLOSED','FALSE_POSITIVE')"),
+              sqlite_where=text("status NOT IN ('CLOSED','FALSE_POSITIVE')")),
+    )
+    calculated_severity: Mapped[str] = mapped_column(String(20), default="low")
+    severity_override: Mapped[str | None] = mapped_column(String(20))
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     brand_id: Mapped[str] = mapped_column(ForeignKey("protected_brands.id"), nullable=False)
@@ -190,6 +231,9 @@ class BackgroundJob(Base):
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="queued")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    lease_id: Mapped[str | None] = mapped_column(String(36))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(160))
     run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -206,3 +250,51 @@ class WorkerHeartbeat(Base):
     cycle_count: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ScoreSnapshot(Base):
+    __tablename__ = "score_snapshots"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), index=True)
+    data: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Investigation(Base):
+    __tablename__ = "investigations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(String(36), index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    title: Mapped[str] = mapped_column(String(260))
+    status: Mapped[str] = mapped_column(String(24), default="open")
+    assigned_to: Mapped[str | None] = mapped_column(String(160))
+    severity_override: Mapped[str | None] = mapped_column(String(20))
+    rationale: Mapped[str | None] = mapped_column(Text)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InvestigationFinding(Base):
+    __tablename__ = "investigation_findings"
+    __table_args__ = (
+        Index("uq_open_investigation", "incident_id", unique=True,
+              postgresql_where=text("active"), sqlite_where=text("active")),
+    )
+    investigation_id: Mapped[str] = mapped_column(ForeignKey("investigations.id"), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), primary_key=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class InboxItem(Base):
+    __tablename__ = "inbox_items"
+    __table_args__ = (UniqueConstraint("tenant_id", "event_key", name="uq_inbox_event"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(String(36), index=True)
+    event_key: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(String(260))
+    body: Mapped[str] = mapped_column(Text)
+    incident_id: Mapped[str | None] = mapped_column(ForeignKey("incidents.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

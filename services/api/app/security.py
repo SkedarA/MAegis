@@ -1,10 +1,13 @@
 from dataclasses import dataclass
-from fastapi import Header, HTTPException, status
+from secrets import compare_digest
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from fastapi import Depends, Header, HTTPException, status
 
 from .config import get_settings
-
-
-DEMO_TENANT_ID = "00000000-0000-4000-8000-000000000001"
+from .database import get_db
+from .models import AnalystAccount
 
 
 @dataclass(frozen=True)
@@ -17,24 +20,34 @@ class Principal:
 
 
 def require_principal(
+    db: Session = Depends(get_db),
     x_api_key: str | None = Header(default=None),
-    x_tenant_id: str = Header(default=DEMO_TENANT_ID),
-    x_role: str = Header(default="administrator"),
-    x_user_id: str = Header(default="local-analyst"),
-    x_user_email: str = Header(default="analyst@maegis.local"),
-    x_user_name: str = Header(default="Local Analyst"),
+    x_user_email: str | None = Header(default=None),
+    x_tenant_id: str | None = Header(default=None),
 ) -> Principal:
     settings = get_settings()
-    if settings.api_key and x_api_key != settings.api_key:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
-    if x_role not in {"viewer", "analyst", "manager", "administrator"}:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unknown role")
+    if not settings.api_key or not settings.owner_email:
+        raise HTTPException(status_code=503, detail="Private owner access is not configured")
+    if not x_api_key or not compare_digest(x_api_key.encode(), settings.api_key.encode()):
+        raise HTTPException(status_code=401, detail="Invalid service credential")
+    if not x_user_email or x_user_email.strip().lower() != settings.owner_email:
+        raise HTTPException(status_code=403, detail="Owner identity required")
+    if x_tenant_id is not None and x_tenant_id != settings.tenant_id:
+        raise HTTPException(status_code=403, detail="Wrong tenant")
+
+    account = db.scalar(select(AnalystAccount).where(
+        AnalystAccount.tenant_id == settings.tenant_id,
+        AnalystAccount.email == settings.owner_email,
+    ))
+    if account is not None and (not account.active or account.role != "administrator"):
+        raise HTTPException(status_code=403, detail="Owner account disabled or missing administrator role")
+    # Only the single configured owner can bootstrap a new installation.
     return Principal(
-        tenant_id=x_tenant_id,
-        subject=x_user_id[:160],
-        role=x_role,
-        email=x_user_email.strip().lower()[:254],
-        display_name=x_user_name.strip()[:160] or x_user_email[:160],
+        tenant_id=settings.tenant_id,
+        subject=settings.owner_email,
+        role="administrator",
+        email=settings.owner_email,
+        display_name=account.display_name if account else settings.owner_email,
     )
 
 

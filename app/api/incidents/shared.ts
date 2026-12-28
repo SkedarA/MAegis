@@ -1,9 +1,20 @@
+import { ownerAccess } from "../../owner";
 import type { Incident } from "../../incident-types";
 
 export type ApiIncident = {
   id: string;
   domain: string;
   brand_id: string;
+  brand_name?: string;
+  project_id?: string;
+  investigation_id?: string;
+  campaign_key?: string;
+  infrastructure_keys?: string[];
+  visual_campaign_key?: string;
+  category?: Incident["category"];
+  calculated_severity?: string;
+  severity_override?: string | null;
+  decision_rationale?: string | null;
   risk_score: number;
   confidence: number;
   severity: string;
@@ -19,30 +30,13 @@ export function backendUrl(path: string) {
   return baseUrl ? `${baseUrl.replace(/\/$/, "")}${path}` : null;
 }
 
-function decodedHeader(request: Request | undefined, name: string) {
-  const value = request?.headers.get(name);
-  if (!value) return null;
-  try { return decodeURIComponent(value); } catch { return null; }
-}
-
-export function backendHeaders(request?: Request, extra: Record<string, string> = {}) {
-  const authenticatedEmail = request?.headers.get("oai-authenticated-user-email");
-  const authenticatedName = request?.headers.get("oai-authenticated-user-full-name-encoding") === "percent-encoded-utf-8"
-    ? decodedHeader(request, "oai-authenticated-user-full-name")
-    : null;
-  const email = authenticatedEmail ?? process.env.MAEGIS_USER_EMAIL ?? "analyst@maegis.local";
-  const isConfiguredOwner = Boolean(authenticatedEmail && process.env.MAEGIS_OWNER_EMAIL && authenticatedEmail.toLowerCase() === process.env.MAEGIS_OWNER_EMAIL.toLowerCase());
-  const role = authenticatedEmail
-    ? isConfiguredOwner ? "administrator" : process.env.MAEGIS_AUTHENTICATED_USER_ROLE ?? "analyst"
-    : process.env.MAEGIS_USER_ROLE ?? "administrator";
+export function backendHeaders(request: Request, extra: Record<string, string> = {}) {
+  // Check again before attaching the private credential, even outside middleware.
+  if (ownerAccess(request) !== 200) throw new Error("Owner access required");
   return {
-    ...(process.env.MAEGIS_API_KEY ? { "X-API-Key": process.env.MAEGIS_API_KEY } : {}),
-    ...(process.env.MAEGIS_TENANT_ID ? { "X-Tenant-ID": process.env.MAEGIS_TENANT_ID } : {}),
-    "X-User-ID": authenticatedEmail ?? process.env.MAEGIS_USER_ID ?? "local-analyst",
-    "X-User-Email": email,
-    "X-User-Name": authenticatedName ?? process.env.MAEGIS_USER_NAME ?? email,
-    "X-Role": role,
     ...extra,
+    "X-API-Key": process.env.MAEGIS_API_KEY!,
+    "X-User-Email": process.env.MAEGIS_OWNER_EMAIL!.trim().toLowerCase(),
   };
 }
 
@@ -58,25 +52,37 @@ function ageFrom(value: string) {
   return `${Math.floor(seconds / 86400)}d`;
 }
 
-export function toConsoleIncident(row: ApiIncident, brands: Map<string, string>): Incident {
+export function toConsoleIncident(row: ApiIncident, brands?: Map<string, string>): Incident {
+  // SQLite omits the UTC offset from stored timestamps.
+  const created = /(?:Z|[+-]\d\d:\d\d)$/i.test(row.created_at) ? row.created_at : row.created_at + "Z";
   return {
     id: row.id,
     domain: row.domain,
-    brand: brands.get(row.brand_id) ?? `Brand ${row.brand_id.slice(0, 8)}`,
+    brandId: row.brand_id,
+    projectId: row.project_id,
+    investigationId: row.investigation_id,
+    campaignKey: row.campaign_key,
+    infrastructureKeys: row.infrastructure_keys,
+    visualCampaignKey: row.visual_campaign_key,
+    category: row.category,
+    calculatedSeverity: row.calculated_severity,
+    severityOverride: row.severity_override,
+    rationale: row.decision_rationale,
+    brand: row.brand_name ?? brands?.get(row.brand_id) ?? `Brand ${row.brand_id.slice(0, 8)}`,
     source: "MAegis API",
     score: Math.round(row.risk_score),
     confidence: Math.round(row.confidence * 100),
     severity: titleCase(row.severity) as Incident["severity"],
     status: titleCase(row.status) as Incident["status"],
-    age: ageFrom(row.created_at),
-    firstSeen: new Date(row.created_at).toLocaleString("en-GB", { timeZone: "UTC" }) + " UTC",
+    age: ageFrom(created),
+    firstSeen: new Date(created).toLocaleString("en-GB", { timeZone: "UTC" }) + " UTC",
     assignedTo: row.assigned_to,
     signals: (row.contributions ?? []).map((item) => item.explanation),
     summary: row.summary,
   };
 }
 
-export async function fetchBrandMap(request?: Request) {
+export async function fetchBrandMap(request: Request) {
   const url = backendUrl("/api/v1/brands");
   if (!url) return new Map<string, string>();
   const response = await fetch(url, { headers: backendHeaders(request), cache: "no-store", signal: AbortSignal.timeout(5000) });

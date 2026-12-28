@@ -4,7 +4,6 @@ x-maegis-environment: &maegis-environment
   MAEGIS_ENVIRONMENT: production
   MAEGIS_DATABASE_URL: ${MAEGIS_DATABASE_URL}
   MAEGIS_API_KEY: ${MAEGIS_API_KEY}
-  MAEGIS_CAPTURE_ENABLED: ${MAEGIS_CAPTURE_ENABLED:-false}
   MAEGIS_MAX_GENERATED_CANDIDATES: ${MAEGIS_MAX_GENERATED_CANDIDATES:-250}
   MAEGIS_DISCOVERY_BRAND_BATCH_SIZE: ${MAEGIS_DISCOVERY_BRAND_BATCH_SIZE:-5}
   MAEGIS_DISCOVERY_DNS_BATCH_SIZE: ${MAEGIS_DISCOVERY_DNS_BATCH_SIZE:-40}
@@ -15,7 +14,10 @@ x-maegis-environment: &maegis-environment
   MAEGIS_RDAP_BASE_URL: ${MAEGIS_RDAP_BASE_URL:-https://rdap.org/domain/}
   MAEGIS_URLHAUS_AUTH_KEY: ${MAEGIS_URLHAUS_AUTH_KEY:-}
   MAEGIS_CZDS_DIRECTORY: /data/czds
-  MAEGIS_CORS_ORIGINS: ${MAEGIS_CORS_ORIGINS}
+  MAEGIS_CORS_ORIGINS: ""
+  MAEGIS_OWNER_EMAIL: ${MAEGIS_OWNER_EMAIL:?Set owner email}
+  MAEGIS_TENANT_ID: ${MAEGIS_TENANT_ID:?Set tenant ID}
+  MAEGIS_FRESH_REGISTRATION_MAX_AGE_DAYS: ${MAEGIS_FRESH_REGISTRATION_MAX_AGE_DAYS:-90}
 
 services:
   postgres:
@@ -37,13 +39,21 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
+  migrate:
+    build: ../services/api
+    command: ["alembic", "upgrade", "head"]
+    environment: *maegis-environment
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+
   api:
     build: ../services/api
     environment: *maegis-environment
     volumes:
       - ../data/czds:/data/czds:ro
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     expose: ["8000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
@@ -69,7 +79,7 @@ services:
     volumes:
       - ../data/czds:/data/czds:ro
     depends_on:
-      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "python", "-m", "app.worker_healthcheck"]
       interval: 60s
@@ -84,26 +94,50 @@ services:
     mem_limit: 768m
     cpus: 1.5
     restart: unless-stopped
+    networks: [backend, discovery-egress]
+    logging: *bounded-logs
+
+  web:
+    build:
+      context: ..
+      dockerfile: Dockerfile.web
+    environment:
+      MAEGIS_API_URL: http://api:8000
+      MAEGIS_API_KEY: ${MAEGIS_API_KEY}
+      MAEGIS_OWNER_EMAIL: ${MAEGIS_OWNER_EMAIL}
+      MAEGIS_OWNER_PASSWORD: ${MAEGIS_OWNER_PASSWORD:?Set owner password}
+      MAEGIS_CONSOLE_ORIGIN: https://${MAEGIS_CONSOLE_HOST:?Set console hostname}
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.status === 401 ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
     networks: [backend]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     logging: *bounded-logs
 
   caddy:
     image: caddy:2.10-alpine
     environment:
-      MAEGIS_API_HOST: ${MAEGIS_API_HOST}
+      MAEGIS_CONSOLE_HOST: ${MAEGIS_CONSOLE_HOST}
     ports: ["80:80", "443:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
-      api: { condition: service_healthy }
+      web: { condition: service_healthy }
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     networks: [edge, backend]
     logging: *bounded-logs
 
 networks:
+  discovery-egress:
   edge:
   backend:
     internal: true

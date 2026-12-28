@@ -3,6 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { Sidebar } from "./sidebar";
+import { localTime } from "./operations-feed";
+import { FindingCases, caseList } from "./investigations/actions";
+import { marketLabel, ProjectSwitcher, queueLink, type Project } from "./projects/shared";
 import type { AnalystAccount, DomainContext, EvidenceItem, Incident, IncidentNote } from "./incident-types";
 
 const STATUS_OPTIONS = ["investigating", "likely_abuse", "confirmed", "false_positive", "monitoring", "closed"];
@@ -18,6 +22,7 @@ function safeUrl(value: unknown) {
 }
 
 function evidenceSummary(item: EvidenceItem) {
+  if (/^visual[ _]similarity$/i.test(item.source)) return "Archived screenshot similarity " + item.payload.visual_score + "/100. Compare the layout and branding before acting.";
   if (item.evidenceType === "Dns") {
     const records = item.payload.records as Record<string, unknown[]> | undefined;
     return records ? Object.entries(records).filter(([, values]) => values.length).map(([type, values]) => `${type} ${values.length}`).join(" · ") || "No active records" : "DNS response recorded";
@@ -25,31 +30,35 @@ function evidenceSummary(item: EvidenceItem) {
   if (item.evidenceType === "Rdap") return `${((item.payload.events as unknown[]) ?? []).length} registry events · ${((item.payload.nameservers as unknown[]) ?? []).length} nameservers`;
   if (item.evidenceType === "Tls Certificate") return String(item.payload.issuer ?? "Certificate metadata recorded");
   if (item.evidenceType === "Enrichment Error") return `${item.source} returned ${String(item.payload.error_type ?? "an error")}`;
+  if (item.payload.title_brand) return "The protected name was found in the reported page title.";
+  if (item.payload.path_brand) return "The protected name was found in a reported URL path.";
+  if (item.payload.onjn_snapshot) return "Romanian gambling list snapshot · " + item.payload.onjn_snapshot;
+  if (item.payload.phishing_report) return "Reported by a threat feed. Verify the connection to the brand.";
   return String(item.payload.explanation ?? "Source observation retained with integrity hash");
 }
 
 export function CaseWorkspace({ incidentId }: { incidentId: string }) {
+  const [projects, setProjects] = useState<Project[]>([]);
   const [incident, setIncident] = useState<Incident | null>(null);
   const [evidence, setEvidence] = useState<EvidenceItem[]>([]);
   const [context, setContext] = useState<DomainContext | null>(null);
   const [me, setMe] = useState<AnalystAccount | null>(null);
   const [analysts, setAnalysts] = useState<AnalystAccount[]>([]);
   const [notes, setNotes] = useState<IncidentNote[]>([]);
-  const [selectedAnalyst, setSelectedAnalyst] = useState("");
   const [noteBody, setNoteBody] = useState("");
   const [status, setStatus] = useState("investigating");
   const [severity, setSeverity] = useState("medium");
   const [rationale, setRationale] = useState("");
-  const [showAddAnalyst, setShowAddAnalyst] = useState(false);
-  const [newAnalystName, setNewAnalystName] = useState("");
-  const [newAnalystEmail, setNewAnalystEmail] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [action, setAction] = useState("");
   const [feedbackKind, setFeedbackKind] = useState<"success" | "error">("success");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
+    fetch("/api/projects", { signal: controller.signal }).then((response) => response.json())
+      .then((body) => setProjects(body.projects ?? [])).catch(() => undefined);
     Promise.all([
       fetch(`/api/incidents/${encodeURIComponent(incidentId)}`, { signal: controller.signal }).then((r) => r.json()),
       fetch(`/api/incidents/${encodeURIComponent(incidentId)}/evidence`, { signal: controller.signal }).then((r) => r.json()),
@@ -60,12 +69,11 @@ export function CaseWorkspace({ incidentId }: { incidentId: string }) {
       if (!incidentBody.incident) throw new Error(incidentBody.error ?? "Incident unavailable");
       setIncident(incidentBody.incident);
       setStatus(incidentBody.incident.status.toLowerCase().replaceAll(" ", "_") === "new" ? "investigating" : incidentBody.incident.status.toLowerCase().replaceAll(" ", "_"));
-      setSeverity(incidentBody.incident.severity.toLowerCase());
+      setSeverity(incidentBody.incident.severityOverride ?? "");
       setEvidence(evidenceBody.evidence ?? []);
       setContext(contextBody.context ?? null);
       setMe(accountBody.me ?? null);
       setAnalysts(accountBody.analysts ?? []);
-      setSelectedAnalyst(accountBody.me?.id ?? "");
       setNotes(notesBody.notes ?? []);
     }).catch((error) => { if (error.name !== "AbortError") { setFeedbackKind("error"); setFeedback(error.message); } }).finally(() => setLoading(false));
     return () => controller.abort();
@@ -78,21 +86,23 @@ export function CaseWorkspace({ incidentId }: { incidentId: string }) {
 
   async function assign(analystId: string) {
     if (!analystId) return;
+    setAction("assign");
     setBusy(true); setFeedback(null); setFeedbackKind("success");
     try {
-      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/assign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ analystId }) });
+      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/assign`, { method: "POST", headers: { "Content-Type": "application/json", "X-MAegis-Request": "console" }, body: JSON.stringify({ analystId }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Assignment failed");
-      setIncident(body.incident); setStatus("investigating"); setFeedback(`Assigned to ${body.incident.assignedTo}.`);
+      setIncident(body.incident); setFeedback(`Assigned to ${body.incident.assignedTo}.`);
     } catch (error) { setFeedbackKind("error"); setFeedback(error instanceof Error ? error.message : "Assignment failed"); }
     finally { setBusy(false); }
   }
 
   async function addNote() {
     if (noteBody.trim().length < 2) return;
+    setAction("note");
     setBusy(true); setFeedback(null); setFeedbackKind("success");
     try {
-      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/notes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: noteBody }) });
+      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/notes`, { method: "POST", headers: { "Content-Type": "application/json", "X-MAegis-Request": "console" }, body: JSON.stringify({ body: noteBody }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Note could not be saved");
       setNotes((current) => [...current, body.note]); setNoteBody(""); setFeedback("Note added to the audit trail.");
@@ -100,24 +110,14 @@ export function CaseWorkspace({ incidentId }: { incidentId: string }) {
     finally { setBusy(false); }
   }
 
-  async function createAnalyst() {
-    if (newAnalystName.trim().length < 2 || !newAnalystEmail.includes("@")) return;
-    setBusy(true); setFeedback(null); setFeedbackKind("success");
-    try {
-      const response = await fetch("/api/accounts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ display_name: newAnalystName.trim(), email: newAnalystEmail.trim(), role: "analyst" }) });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "Account could not be created");
-      setAnalysts((current) => [...current, body.analyst].sort((left, right) => left.display_name.localeCompare(right.display_name)));
-      setSelectedAnalyst(body.analyst.id); setNewAnalystName(""); setNewAnalystEmail(""); setShowAddAnalyst(false); setFeedback("Analyst account created.");
-    } catch (error) { setFeedbackKind("error"); setFeedback(error instanceof Error ? error.message : "Account could not be created"); }
-    finally { setBusy(false); }
-  }
+  const reopening = incident && ["Closed", "False Positive"].includes(incident.status) && !["closed", "false_positive"].includes(status);
 
   async function saveDecision() {
     if (rationale.trim().length < 5) return;
+    setAction("decision");
     setBusy(true); setFeedback(null); setFeedbackKind("success");
     try {
-      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/triage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, severity, assignedTo: incident?.assignedTo ?? "", rationale }) });
+      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/triage`, { method: "POST", headers: { "Content-Type": "application/json", "X-MAegis-Request": "console" }, body: JSON.stringify({ status, severity, reopen: reopening, rationale }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Decision could not be saved");
       setIncident(body.incident); setRationale(""); setFeedback("Decision saved and audited.");
@@ -125,55 +125,131 @@ export function CaseWorkspace({ incidentId }: { incidentId: string }) {
     finally { setBusy(false); }
   }
 
-  async function requestCapture() {
-    setBusy(true); setFeedback(null); setFeedbackKind("success");
-    try {
-      const response = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/capture`, { method: "POST" });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error ?? "Capture request failed");
-      setFeedback("Isolated capture queued.");
-    } catch (error) { setFeedbackKind("error"); setFeedback(error instanceof Error ? error.message : "Capture request failed"); }
-    finally { setBusy(false); }
-  }
+  if (loading) return <main className="app-shell"><Sidebar current="incidents" me={me} /><section className="workspace case-loading" role="status">Preparing analyst workspace…</section></main>;
+  if (!incident) return <main className="app-shell"><Sidebar current="incidents" me={me} /><section className="workspace case-loading"><strong>Case unavailable</strong><span>{feedback}</span><Link href="/incidents">Return to queue</Link></section></main>;
 
-  if (loading) return <main className="case-loading">Preparing analyst workspace…</main>;
-  if (!incident) return <main className="case-loading"><strong>Case unavailable</strong><span>{feedback}</span><Link href="/">Return to queue</Link></main>;
+  const project = projects.find((item) => item.brand_id === incident.brandId || item.id === incident.projectId);
+  const projectId = project?.id ?? incident.projectId;
+  const repeatsSignals = incident.signals.length > 0 && incident.summary === incident.signals.join("; ");
+  const queue = queueLink(projectId || "");
+  const owner = assignedAnalyst?.display_name || incident.assignedTo || "Unassigned";
+  const message = (area: string) => action === area && feedback &&
+    <p className={"case-feedback " + feedbackKind} role={feedbackKind === "error" ? "alert" : "status"}>{feedback}</p>;
 
-  return <main className="case-shell">
-    <header className="case-topbar">
-      <Link className="case-brand" href="/"><span className="brand-sigil">M</span><strong>MAEGIS</strong></Link>
-      <div className="case-breadcrumb"><span>Incidents</span><b>/</b><strong>{incident.id.slice(0, 8)}</strong></div>
-      <div className="case-analyst"><span className="avatar">{(me?.display_name ?? "LA").split(" ").map((part) => part[0]).join("").slice(0, 2)}</span><div><strong>{me?.display_name ?? "Local Analyst"}</strong><span>{titleCase(me?.role ?? "analyst")}</span></div></div>
-    </header>
+  return <main className="app-shell">
+    <Sidebar current="incidents" me={me} queue={queue} investigations={projectId ? caseList(projectId) : undefined} />
+    <section className="workspace finding-workspace">
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">Threat operations / Incident review</p>
+          <h1><bdi>{incident.domain}</bdi></h1>
+          <div className="finding-meta">
+            <span className={"status status-" + incident.status.toLowerCase().replaceAll(" ", "-")}>{incident.status}</span>
+            <strong>{incident.brand}</strong>
+            {project && <span>{marketLabel(project.market)}</span>}
+            <span title={incident.firstSeen}>First seen {incident.age} ago</span>
+          </div>
+        </div>
+        <div className="finding-nav">
+          <ProjectSwitcher projects={projects} current={projectId} />
+          <a className="secondary-button" href={queue}>← Review queue</a>
+        </div>
+      </header>
 
-    <section className="case-header">
-      <div><div className="case-kicker"><span className={`severity severity-${incident.severity.toLowerCase()}`}>{incident.severity}</span><span className={`status status-${incident.status.toLowerCase().replaceAll(" ", "-")}`}>{incident.status}</span></div><h1>{incident.domain}</h1><p>{incident.brand} · First observed {incident.age} ago · Confidence {incident.confidence}%</p></div>
-      <div className="case-score"><strong>{incident.score}</strong><span>Risk score</span></div>
-    </section>
+      <section className="metrics-grid finding-metrics" aria-label="Incident summary">
+        <article className="metric-card">
+          <div>Risk score <span className={"severity severity-" + incident.severity.toLowerCase()}>{incident.severity}</span></div>
+          <strong>{incident.score}<small> / 100</small></strong>
+          <div className="finding-meter"><i style={{width: incident.score + "%"}} /></div>
+        </article>
+        <article className="metric-card"><div>Confidence</div><strong>{incident.confidence}%</strong>
+          <div className="finding-meter confidence"><i style={{width: incident.confidence + "%"}} /></div>
+        </article>
+        <article className="metric-card"><div>Evidence items</div><strong>{evidence.length}</strong><a href="#evidence">View timeline ↓</a></article>
+        <article className="metric-card"><div>Analyst notes</div><strong>{notes.length}</strong><a href="#notes">Add a note ↓</a></article>
+      </section>
 
-    <nav className="case-subnav" aria-label="Case sections"><Link href="/">← Review queue</Link><a href="#assessment">Assessment</a><a href="#capture">Capture</a><a href="#evidence">Evidence</a><a href="#notes">Notes</a><a href="#decision">Decision</a></nav>
+      <nav className="finding-jumps" aria-label="Incident sections">
+        <a href="#assessment">Assessment</a><a href="#decision">Decision</a><a href="#evidence">Evidence</a><a href="#notes">Notes</a>
+      </nav>
+      <div className="finding-grid">
+        <article className="panel case-card case-summary" id="assessment">
+          <p className="eyebrow">Assessment</p><h2>Why this needs review</h2>
+          {!repeatsSignals && <p className="finding-description">{incident.summary}</p>}
+          {!!incident.signals.length && <ul>{incident.signals.map((signal, index) =>
+            <li key={index}><span aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>{signal}</li>)}</ul>}
+        </article>
+        <aside className="finding-controls" aria-label="Incident handling">
+          <article className="panel case-card decision-card" id="decision">
+            <div className="assigned-line">
+              <span className="avatar">{owner === "Unassigned" ? "—" : owner.slice(0, 2).toUpperCase()}</span>
+              <div><small>Owner</small><strong title={assignedAnalyst?.email}>{owner}</strong></div>
+              <button className="secondary-button" disabled={busy || !me || isAssignedToMe}
+                onClick={() => me && assign(me.id)}>{isAssignedToMe ? "Assigned to you" : "Assign to me"}</button>
+            </div>
+            {message("assign")}
+            <h2>Analyst decision</h2>
+            <div className="decision-grid">
+              <label>Status<select value={status} onChange={(event) => setStatus(event.target.value)} disabled={busy}>
+                {STATUS_OPTIONS.map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}
+              </select></label>
+              <label>Severity<select value={severity} onChange={(event) => setSeverity(event.target.value)} disabled={busy}>
+                <option value="">Auto · {titleCase(incident.calculatedSeverity ?? incident.severity)}</option>
+                {SEVERITY_OPTIONS.map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}
+              </select></label>
+            </div>
+            {incident.rationale && <details open><summary>Last decision</summary><p>{incident.rationale}</p></details>}
+            <label>Rationale<textarea value={rationale} disabled={busy} maxLength={4000} onChange={(event) => setRationale(event.target.value)}
+              placeholder="What supports your decision? Include any uncertainty." /></label>
+            <p className="decision-help">At least 5 characters. Saving records your decision without sending a takedown request.</p>
+            <button className="primary-button full" disabled={busy || rationale.trim().length < 5} onClick={saveDecision}>
+              {busy && action === "decision" ? "Saving…" : reopening ? "Reopen finding" : "Save decision"}
+            </button>
+            {message("decision")}
+          </article>
+          <FindingCases id={incident.id} projectId={projectId} />
+        </aside>
 
-    <section className="case-facts" aria-label="Case summary facts"><div><span>Owner</span><strong>{assignedAnalyst?.display_name ?? incident.assignedTo ?? "Unassigned"}</strong></div><div><span>Domain type</span><strong>{context?.domain_type === "platform_tenant" ? context.hosting_provider.name ?? "Hosted tenant" : "Registered domain"}</strong></div><div><span>Evidence</span><strong>{evidence.length} collected items</strong></div><div><span>First seen</span><strong>{incident.firstSeen}</strong></div></section>
+        <div className="finding-record">
+          <article className="panel case-card" id="evidence">
+            <p className="eyebrow">Collected records</p><h2>Evidence timeline</h2>
+            {!evidence.length && <p className="finding-description">No evidence items have been saved for this finding.</p>}
+            <ol className="case-timeline">{evidence.map((item) => {
+              const scan = String(item.payload.scan_id ?? "");
+              const ref = String(item.payload.reference_scan ?? "");
+              const validScan = (id: string) => /^[a-f0-9-]{36}$/.test(id) && /^visual[ _]similarity$/i.test(item.source);
+              const sourceUrl = validScan(scan) ? "https://urlscan.io/screenshots/" + scan + ".png" : safeUrl(item.payload.scan_url ?? item.payload.url);
+              return <li key={item.id}>
+                <div><strong>{item.evidenceType}</strong><time>{localTime(item.collectedAt)}</time></div>
+                <p>{evidenceSummary(item)}</p>
+                <small>{item.source} · SHA256 {item.rawHash.slice(0, 12)} {sourceUrl && <a href={sourceUrl} target="_blank" rel="noreferrer">Open source ↗</a>}
+                    {validScan(ref) && <a href={"https://urlscan.io/screenshots/" + ref + ".png"} target="_blank" rel="noreferrer"> Reference ↗</a>}</small>
+              </li>;
+            })}</ol>
+            <details className="finding-capture" open={!!screenshotUrl}>
+              <summary>Website capture · {screenshotUrl ? "Available" : "Unavailable"}</summary>
+              {screenshotUrl ? <a href={screenshotUrl} target="_blank" rel="noreferrer">
+                <Image unoptimized width={1200} height={720} src={screenshotUrl} alt={"Isolated capture of " + incident.domain} />
+              </a> : <p>No local capture. Archived visual matches link to screenshots in the evidence timeline.</p>}
+            </details>
+          </article>
 
-    <section className="case-layout">
-      <div className="case-main">
-        <article className="case-card case-summary" id="assessment"><div className="case-card-head"><div><span>Case assessment</span><h2>Why this needs review</h2></div><span className="case-evidence-count">{evidence.length} evidence items</span></div><p>{incident.summary}</p><ul>{incident.signals.map((signal) => <li key={signal}><span>+</span>{signal}</li>)}</ul></article>
-
-        <article className="case-card capture-card" id="capture"><div className="case-card-head"><div><span>Isolated browser</span><h2>Website capture</h2></div><button className="secondary-button" disabled={busy} onClick={requestCapture}>Request capture</button></div>{screenshotUrl ? <a href={screenshotUrl} target="_blank" rel="noreferrer"><Image unoptimized width={1200} height={720} src={screenshotUrl} alt={`Isolated capture of ${incident.domain}`} /></a> : <div className="capture-empty"><span>▧</span><strong>No screenshot collected</strong><p>Capture is disabled by default. When enabled, the worker records a screenshot without submitting forms or credentials.</p></div>}</article>
-
-        <article className="case-card" id="evidence"><div className="case-card-head"><div><span>Collected facts</span><h2>Evidence timeline</h2></div></div>{evidence.length === 0 ? <div className="case-empty"><strong>No evidence collected yet</strong><p>The incident was scored from its discovery signal. Wait for enrichment or request a safe capture before making a final decision.</p></div> : <ol className="case-timeline">{evidence.map((item) => { const sourceUrl = safeUrl(item.payload.scan_url ?? item.payload.url); return <li key={item.id}><i /><div><div><strong>{item.evidenceType}</strong><time>{new Date(item.collectedAt).toLocaleString("en-GB")}</time></div><p>{evidenceSummary(item)}</p><span>{item.source} · sha256 {item.rawHash.slice(0, 12)} {sourceUrl && <a href={sourceUrl} target="_blank" rel="noreferrer">Open source ↗</a>}</span></div></li>; })}</ol>}</article>
+          <article className="panel case-card notes-card" id="notes">
+            <p className="eyebrow">Activity</p><h2>Analyst notes</h2>
+            <div className="notes-list">{notes.map((note) => <div key={note.id}>
+              <strong>{note.author_name}</strong> <time>{localTime(note.created_at)}</time><p>{note.body}</p>
+            </div>)}</div>
+            <textarea aria-label="New analyst note" disabled={busy} value={noteBody} onChange={(event) => setNoteBody(event.target.value)}
+              maxLength={8000} placeholder="Record an observation or next step…" />
+            <div className="input-foot"><small>{noteBody.length} / 8000</small>
+              <button className="secondary-button" disabled={busy || noteBody.trim().length < 2} onClick={addNote}>Add note</button>
+            </div>
+            {message("note")}
+          </article>
+          <article className="case-card intelligence-card"><div className="case-card-head"><div><span>Infrastructure</span><h2>Domain intelligence</h2></div></div>{context?.domain_type === "platform_tenant" && <p className="platform-notice"><strong>Hosted platform tenant</strong>Review the customer subdomain. Registration details for the parent domain do not describe this tenant.</p>}<dl><div><dt>Domain type</dt><dd>{!context ? "Unknown" : context.domain_type === "platform_tenant" ? "Hosted platform tenant" : "Registered domain"}</dd></div><div><dt>Registry domain</dt><dd>{context?.registrable_domain ?? "Unknown"}</dd></div><div><dt>Hosting provider</dt><dd>{context?.hosting_provider.name ?? "Not identified"}{context?.hosting_provider.contact && <a href={context.hosting_provider.contact.startsWith("http") ? context.hosting_provider.contact : `mailto:${context.hosting_provider.contact}`}>Contact provider ↗</a>}</dd></div><div><dt>Registrar</dt><dd>{!context ? "Unknown" : context.registration_relevant ? context.registrar.name ?? "Not available" : "Not applicable to platform tenant"}{context?.registrar.contact && <a href={context.registrar.contact.startsWith("http") ? context.registrar.contact : `mailto:${context.registrar.contact}`}>Contact registrar ↗</a>}</dd></div><div><dt>Registration date</dt><dd>{!context ? "Unknown" : context.registration_relevant ? context.registration_date ? new Date(context.registration_date).toLocaleDateString("en-GB") : "Not available" : "Suppressed — platform registration is unrelated"}</dd></div></dl></article>
+          <p className="finding-ref">First seen {incident.firstSeen} · Incident {incident.id}</p>
+        </div>
       </div>
-
-      <aside className="case-side">
-        <article className="case-card assignment-card"><div className="case-card-head"><div><span>Ownership</span><h2>Assignment</h2></div><button className="text-button" onClick={() => setShowAddAnalyst((value) => !value)}>+ Add analyst</button></div><div className="assigned-line"><span className="avatar">{(assignedAnalyst?.display_name ?? incident.assignedTo ?? "—").split(/[ @._-]/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span><div><span>Current analyst</span><strong>{assignedAnalyst?.display_name ?? incident.assignedTo ?? "Unassigned"}</strong>{assignedAnalyst && <small>{assignedAnalyst.email}</small>}</div></div><button className="primary-button full" disabled={busy || !me || isAssignedToMe} onClick={() => me && assign(me.id)}>{isAssignedToMe ? "Assigned to you" : "Assign to me"}</button><div className="assign-other"><select aria-label="Assign another analyst" value={selectedAnalyst} onChange={(event) => setSelectedAnalyst(event.target.value)}><option value="">Select analyst…</option>{analysts.map((analyst) => <option key={analyst.id} value={analyst.id}>{analyst.display_name} · {titleCase(analyst.role)}</option>)}</select><button className="secondary-button" disabled={busy || !selectedAnalyst} onClick={() => assign(selectedAnalyst)}>Assign</button></div>{showAddAnalyst && <div className="add-analyst"><input value={newAnalystName} onChange={(event) => setNewAnalystName(event.target.value)} placeholder="Analyst name" maxLength={160} /><input value={newAnalystEmail} onChange={(event) => setNewAnalystEmail(event.target.value)} placeholder="analyst@example.com" maxLength={254} type="email" /><button className="secondary-button" disabled={busy || newAnalystName.trim().length < 2 || !newAnalystEmail.includes("@")} onClick={createAnalyst}>Create account</button></div>}</article>
-
-        <article className="case-card intelligence-card"><div className="case-card-head"><div><span>Infrastructure</span><h2>Domain intelligence</h2></div></div>{context?.domain_type === "platform_tenant" && <p className="platform-notice"><strong>Hosted platform tenant</strong>The abusive asset is the customer subdomain. Parent-domain age and registrar data are intentionally excluded.</p>}<dl><div><dt>Domain type</dt><dd>{context?.domain_type === "platform_tenant" ? "Hosted platform tenant" : "Registered domain"}</dd></div><div><dt>Effective registry target</dt><dd>{context?.registrable_domain ?? "Unknown"}</dd></div><div><dt>Hosting provider</dt><dd>{context?.hosting_provider.name ?? "Not identified"}{context?.hosting_provider.contact && <a href={context.hosting_provider.contact.startsWith("http") ? context.hosting_provider.contact : `mailto:${context.hosting_provider.contact}`}>Contact provider ↗</a>}</dd></div><div><dt>Registrar</dt><dd>{context?.registration_relevant ? context.registrar.name ?? "Not available" : "Not applicable to platform tenant"}{context?.registrar.contact && <a href={context.registrar.contact.startsWith("http") ? context.registrar.contact : `mailto:${context.registrar.contact}`}>Contact registrar ↗</a>}</dd></div><div><dt>Registration date</dt><dd>{context?.registration_relevant ? context.registration_date ? new Date(context.registration_date).toLocaleDateString("en-GB") : "Not available" : "Suppressed — platform registration is unrelated"}</dd></div></dl></article>
-
-        <article className="case-card notes-card" id="notes"><div className="case-card-head"><div><span>Collaboration</span><h2>Analyst notes</h2></div><span>{notes.length}</span></div><div className="notes-list">{notes.length === 0 && <p>No analyst notes yet.</p>}{notes.map((note) => <div key={note.id}><strong>{note.author_name}</strong><time>{new Date(note.created_at).toLocaleString("en-GB")}</time><p>{note.body}</p></div>)}</div><textarea value={noteBody} onChange={(event) => setNoteBody(event.target.value)} maxLength={8000} placeholder="Add an evidence-based observation or handoff note…" /><div className="input-foot"><span>{noteBody.length}/8000</span><button className="secondary-button" disabled={busy || noteBody.trim().length < 2} onClick={addNote}>Add note</button></div></article>
-
-        <article className="case-card decision-card" id="decision"><div className="case-card-head"><div><span>Disposition</span><h2>Analyst decision</h2></div></div><div className="decision-grid"><label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}>{STATUS_OPTIONS.map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}</select></label><label>Severity<select value={severity} onChange={(event) => setSeverity(event.target.value)}>{SEVERITY_OPTIONS.map((value) => <option key={value} value={value}>{titleCase(value)}</option>)}</select></label></div><label>Rationale<textarea value={rationale} onChange={(event) => setRationale(event.target.value)} placeholder="Separate observed facts from analyst judgment…" /></label><p className="decision-help">Final labels remain analyst decisions. MAegis records your rationale and never submits a takedown automatically.</p><button className="primary-button full" disabled={busy || rationale.trim().length < 5} onClick={saveDecision}>Save decision</button></article>
-        {feedback && <p className={`case-feedback case-feedback-${feedbackKind}`} role={feedbackKind === "error" ? "alert" : "status"}>{feedback}</p>}
-      </aside>
     </section>
   </main>;
 }

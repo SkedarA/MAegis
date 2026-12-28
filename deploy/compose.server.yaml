@@ -1,0 +1,36 @@
+# Overlay desktop/compose.yaml with Docker Compose 2.24.4+.
+name: maegis-server
+services:
+  api:
+    image: maegis-server-monitor:local
+    ports: !reset []
+    command: ["sh", "-ec", "test -s /data/workspace.sqlite || { echo 'Restore the workspace first' >&2; exit 1; }; alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      MAEGIS_OWNER_EMAIL: ${MAEGIS_OWNER_EMAIL:?Set owner email}
+      MAEGIS_CORS_ORIGINS: ""
+  discovery:
+    image: maegis-server-monitor:local
+  trademarks:
+    image: maegis-server-monitor:local
+  web:
+    build:
+      context: ..
+      dockerfile: Dockerfile.web
+    command: ["node", "node_modules/vinext/dist/cli.js", "start", "--hostname", "0.0.0.0", "--port", "3000"]
+    environment:
+      MAEGIS_API_URL: http://api:8000
+      MAEGIS_API_KEY: ${MAEGIS_API_KEY:?Set API key}
+      MAEGIS_OWNER_EMAIL: ${MAEGIS_OWNER_EMAIL:?Set owner email}
+      MAEGIS_OWNER_PASSWORD: ${MAEGIS_OWNER_PASSWORD:?Set owner password}
+      MAEGIS_CONSOLE_ORIGIN: http://127.0.0.1:3080
+    ports: ["127.0.0.1:3080:3000"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.status === 401 ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]

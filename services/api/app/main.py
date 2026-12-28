@@ -1,5 +1,3 @@
-import hashlib
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -8,22 +6,23 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from .brand_catalog import get_catalog
-from .brand_enrollment import enroll_catalog
+from .page_categories import CATEGORY_EVENT, HISTORY, PAGE_TYPES, WAYBACK
+from .brand_enrollment import enroll_catalog, ensure_connectors
 from .config import get_settings
-from .database import Base, engine, get_db
-from .detection import DETECTOR_VERSION, analyze_domain, canonical_brand, normalize_domain
+from .database import get_db
+from .detection import DETECTOR_VERSION, canonical_brand
 from .domain_context import build_domain_context
-from .models import AnalystAccount, AuditEvent, BackgroundJob, Candidate, EvidenceItem, Incident, IncidentNote, IncidentStatus, Observation, ProtectedBrand, ScoreContribution, Severity, SourceConnector, WorkerHeartbeat
+from .models import AnalystAccount, AuditEvent, BackgroundJob, Candidate, EvidenceItem, Incident, IncidentNote, IncidentStatus, Observation, ProtectedBrand, Severity, SourceConnector, WorkerHeartbeat
+from .project_scope import new_project, preview_domains, set_status, tenant_lock, validate_scope
+from .project_routes import router as projects_router
+from .observations import router as observations_router
+from .published_cases import router as published_cases_router
 from .runtime_health import worker_is_fresh
-from .schemas import AIAnalysisView, AnalystCreate, AnalystUpdate, AnalystView, AssignmentUpdate, AuditEventView, BrandCreate, BrandUpdate, BrandView, CatalogBrandView, CatalogEnrollmentCreate, CatalogEnrollmentView, ConnectorUpdate, EvidenceView, IncidentNoteCreate, IncidentNoteView, IncidentView, SubmissionCreate, TriageUpdate
-from .scoring import score_signals
+from .schemas import AIAnalysisView, AnalystView, AssignmentUpdate, AuditEventView, BrandCreate, BrandUpdate, BrandView, CatalogBrandView, CatalogEnrollmentCreate, CatalogEnrollmentView, ConnectorUpdate, EvidenceView, IncidentNoteCreate, IncidentNoteView, IncidentView, SubmissionCreate, TriageUpdate
+from .findings import FINAL, submit
+from .investigations import router as investigations_router
+from .operations import router as operations_router
 from .security import Principal, require_administrator, require_analyst, require_principal
-
-
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    yield
 
 
 settings = get_settings()
@@ -31,10 +30,15 @@ app = FastAPI(
     title="MAegis Operational API",
     version="0.1.0",
     description="Live brand-abuse discovery, scoring, evidence, and analyst triage.",
-    lifespan=lifespan,
+    openapi_url=None if settings.environment == "production" else "/openapi.json",
     docs_url=None if settings.environment == "production" else "/docs",
     redoc_url=None if settings.environment == "production" else "/redoc",
 )
+app.include_router(projects_router)
+app.include_router(observations_router)
+app.include_router(published_cases_router)
+app.include_router(investigations_router)
+app.include_router(operations_router)
 cors_origins = [item.strip() for item in settings.cors_origins.split(",") if item.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=cors_origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
@@ -64,7 +68,7 @@ def ensure_analyst_account(db: Session, principal: Principal) -> AnalystAccount:
 
 @app.get("/api/v1/health")
 def health() -> dict:
-    return {"status": "ok", "service": "maegis-api", "capture_enabled": get_settings().capture_enabled}
+    return {"status": "ok", "service": "maegis-api", "capture_enabled": False}
 
 
 def worker_runtime(db: Session) -> dict:
@@ -95,58 +99,20 @@ def get_worker_runtime(db: Session = Depends(get_db), _: Principal = Depends(req
 def list_analysts(db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> dict:
     current = ensure_analyst_account(db, principal)
     db.commit()
-    analysts = list(
-        db.scalars(
-            select(AnalystAccount)
-            .where(AnalystAccount.tenant_id == principal.tenant_id)
-            .order_by(AnalystAccount.display_name)
-        )
-    )
     return {
         "me": AnalystView.model_validate(current),
-        "analysts": [AnalystView.model_validate(item) for item in analysts],
+        "analysts": [AnalystView.model_validate(current)],
     }
-
-
-@app.post("/api/v1/analysts", response_model=AnalystView, status_code=status.HTTP_201_CREATED)
-def create_analyst(payload: AnalystCreate, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> AnalystAccount:
-    require_administrator(principal)
-    email = payload.email.strip().lower()
-    existing = db.scalar(select(AnalystAccount).where(AnalystAccount.tenant_id == principal.tenant_id, AnalystAccount.email == email))
-    if existing:
-        raise HTTPException(status_code=409, detail="An account with this email already exists")
-    account = AnalystAccount(tenant_id=principal.tenant_id, email=email, display_name=payload.display_name.strip(), role=payload.role)
-    db.add(account)
-    db.flush()
-    audit(db, principal, "analyst.created", "analyst_account", account.id, {"email": account.email, "role": account.role})
-    db.commit()
-    return account
-
-
-@app.patch("/api/v1/analysts/{analyst_id}", response_model=AnalystView)
-def update_analyst(analyst_id: str, payload: AnalystUpdate, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> AnalystAccount:
-    require_administrator(principal)
-    account = db.scalar(select(AnalystAccount).where(AnalystAccount.id == analyst_id, AnalystAccount.tenant_id == principal.tenant_id))
-    if not account:
-        raise HTTPException(status_code=404, detail="Analyst account not found")
-    if payload.active is False and account.email == principal.email:
-        raise HTTPException(status_code=409, detail="You cannot deactivate your own account")
-    before = {"role": account.role, "active": account.active}
-    if payload.role is not None:
-        account.role = payload.role
-    if payload.active is not None:
-        account.active = payload.active
-    audit(db, principal, "analyst.updated", "analyst_account", account.id, {"before": before, "after": {"role": account.role, "active": account.active}})
-    db.commit()
-    return account
 
 
 @app.post("/api/v1/brands", response_model=BrandView, status_code=status.HTTP_201_CREATED)
 def create_brand(payload: BrandCreate, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> ProtectedBrand:
     require_analyst(principal)
-    official = [normalize_domain(item)[0] for item in payload.official_domains]
+    tenant_lock(db, principal.tenant_id)
+    official = validate_scope(preview_domains(db, principal.tenant_id, payload.official_domains), False)
     brand = ProtectedBrand(
         tenant_id=principal.tenant_id,
+        project=new_project(principal.tenant_id, payload.name.strip(), "active"),
         name=payload.name.strip(),
         canonical_name=canonical_brand(payload.name),
         official_domains=official,
@@ -157,10 +123,7 @@ def create_brand(payload: BrandCreate, db: Session = Depends(get_db), principal:
     db.add(brand)
     db.flush()
     audit(db, principal, "brand.created", "protected_brand", brand.id, {"name": brand.name})
-    for connector_type in ("certificate_transparency", "dns_candidates", "rdap_candidates", "urlscan", "urlhaus", "czds"):
-        existing = db.scalar(select(SourceConnector).where(SourceConnector.tenant_id == principal.tenant_id, SourceConnector.connector_type == connector_type))
-        if not existing:
-            db.add(SourceConnector(tenant_id=principal.tenant_id, connector_type=connector_type, enabled=connector_type != "czds", status="configured" if connector_type != "czds" else "credential_required"))
+    ensure_connectors(db, principal.tenant_id)
     db.commit()
     return brand
 
@@ -173,10 +136,13 @@ def list_brands(db: Session = Depends(get_db), principal: Principal = Depends(re
 @app.patch("/api/v1/brands/{brand_id}", response_model=BrandView)
 def update_brand(brand_id: str, payload: BrandUpdate, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> ProtectedBrand:
     require_analyst(principal)
+    tenant_lock(db, principal.tenant_id)
     brand = db.scalar(select(ProtectedBrand).where(ProtectedBrand.id == brand_id, ProtectedBrand.tenant_id == principal.tenant_id))
     if not brand:
         raise HTTPException(status_code=404, detail="Protected brand not found")
-    brand.monitoring_enabled = payload.monitoring_enabled
+    if brand.project.status in ("archived", "draft") or (payload.monitoring_enabled and not brand.monitoring_enabled):
+        raise HTTPException(409, "Use project settings to confirm activation")
+    set_status(brand, "active" if payload.monitoring_enabled else "paused")
     audit(db, principal, "brand.monitoring_updated", "protected_brand", brand.id, {"monitoring_enabled": brand.monitoring_enabled})
     db.commit()
     return brand
@@ -231,37 +197,11 @@ def submit_domain(payload: SubmissionCreate, db: Session = Depends(get_db), prin
     brand = db.scalar(select(ProtectedBrand).where(ProtectedBrand.id == payload.brand_id, ProtectedBrand.tenant_id == principal.tenant_id))
     if not brand:
         raise HTTPException(status_code=404, detail="Protected brand not found")
-    domain, unicode_domain = normalize_domain(payload.value)
-    signals = analyze_domain(domain, unicode_domain, brand.name, brand.official_domains)
-    result = score_signals(signals)
-    candidate = db.scalar(select(Candidate).where(Candidate.tenant_id == principal.tenant_id, Candidate.brand_id == brand.id, Candidate.domain == domain))
-    if not candidate:
-        candidate = Candidate(tenant_id=principal.tenant_id, brand_id=brand.id, domain=domain, unicode_domain=unicode_domain, source="manual_submission")
-        db.add(candidate)
-        db.flush()
-    incident = Incident(
-        tenant_id=principal.tenant_id,
-        brand_id=brand.id,
-        candidate_id=candidate.id,
-        domain=domain,
-        title=f"Potential {brand.name} impersonation",
-        severity=Severity(result.severity),
-        risk_score=result.score,
-        confidence=result.confidence,
-        summary="; ".join(signal.explanation for signal in signals) or "No high-risk brand-abuse signals were detected.",
-    )
-    db.add(incident)
-    db.flush()
-    for signal in result.contributions:
-        db.add(ScoreContribution(incident_id=incident.id, signal=signal.name, weight=signal.weight, value=signal.value, explanation=signal.explanation))
     if payload.request_capture:
-        if not get_settings().capture_enabled:
-            raise HTTPException(status_code=409, detail="Isolated capture is disabled by the administrator")
-        db.add(BackgroundJob(tenant_id=principal.tenant_id, job_type="capture_url", payload={"incident_id": incident.id, "url": payload.value}))
-    db.add(BackgroundJob(tenant_id=principal.tenant_id, job_type="enrich_domain", payload={"incident_id": incident.id, "domain": domain}))
-    audit(db, principal, "incident.created", "incident", incident.id, {"source": "manual_submission", "domain": domain})
+        raise HTTPException(status_code=409, detail="Capture worker unavailable")
+    incident = submit(db, principal, brand, payload.value)
     db.commit()
-    return db.scalar(select(Incident).options(selectinload(Incident.contributions)).where(Incident.id == incident.id))
+    return incident
 
 
 @app.get("/api/v1/incidents", response_model=list[IncidentView])
@@ -323,19 +263,30 @@ def incident_case_context(incident_id: str, db: Session = Depends(get_db), princ
     )
 
 
+@app.post("/api/v1/incidents/{incident_id}/page-category")
+def set_page_category(incident_id: str, payload: dict[str, str | None], db: Session = Depends(get_db),
+                      principal: Principal = Depends(require_principal)):
+    require_analyst(principal)
+    if set(payload) != {"category"} or payload["category"] not in (*PAGE_TYPES, None):
+        raise HTTPException(422, "Choose a page type or reset to automatic")
+    if not db.scalar(select(Incident.id).where(Incident.id == incident_id, Incident.tenant_id == principal.tenant_id)):
+        raise HTTPException(404, "Incident not found")
+    audit(db, principal, CATEGORY_EVENT, "incident", incident_id, payload)
+    db.commit()
+    return payload
+
+
 @app.post("/api/v1/incidents/{incident_id}/assign", response_model=IncidentView)
 def assign_incident(incident_id: str, payload: AssignmentUpdate, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> Incident:
     require_analyst(principal)
     incident = db.scalar(select(Incident).options(selectinload(Incident.contributions)).where(Incident.id == incident_id, Incident.tenant_id == principal.tenant_id))
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
-    analyst = db.scalar(select(AnalystAccount).where(AnalystAccount.id == payload.analyst_id, AnalystAccount.tenant_id == principal.tenant_id, AnalystAccount.active.is_(True)))
+    analyst = db.scalar(select(AnalystAccount).where(AnalystAccount.email == principal.email, AnalystAccount.id == payload.analyst_id, AnalystAccount.tenant_id == principal.tenant_id, AnalystAccount.active.is_(True)))
     if not analyst:
         raise HTTPException(status_code=404, detail="Analyst account not found")
     previous = incident.assigned_to
     incident.assigned_to = analyst.email
-    if incident.status == IncidentStatus.NEW:
-        incident.status = IncidentStatus.INVESTIGATING
     incident.updated_at = datetime.now(timezone.utc)
     audit(db, principal, "incident.assigned", "incident", incident.id, {"from": previous, "to": analyst.email})
     db.commit()
@@ -375,17 +326,36 @@ def create_incident_note(incident_id: str, payload: IncidentNoteCreate, db: Sess
 @app.post("/api/v1/incidents/{incident_id}/triage", response_model=IncidentView)
 def triage_incident(incident_id: str, payload: TriageUpdate, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> Incident:
     require_analyst(principal)
-    incident = db.scalar(select(Incident).options(selectinload(Incident.contributions)).where(Incident.id == incident_id, Incident.tenant_id == principal.tenant_id))
+    incident = db.scalar(select(Incident).options(selectinload(Incident.contributions)).where(Incident.id == incident_id, Incident.tenant_id == principal.tenant_id).with_for_update())
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
     previous = incident.status.value
-    incident.status = IncidentStatus(payload.status)
-    if payload.severity:
-        incident.severity = Severity(payload.severity)
-    incident.assigned_to = payload.assigned_to
+    previous_severity = incident.severity.value
+    target = IncidentStatus(payload.status)
+    if incident.status in FINAL and target not in FINAL:
+        if not payload.reopen:
+            raise HTTPException(409, "Explicitly reopen this finding to change its disposition")
+        if db.scalar(select(Incident.id).where(
+            Incident.tenant_id == principal.tenant_id, Incident.candidate_id == incident.candidate_id,
+            Incident.status.not_in(FINAL),
+        )):
+            raise HTTPException(409, "Another finding for this candidate is already open")
+    previous_assignment = incident.assigned_to
+    incident.status = target
+    if "severity" in payload.model_fields_set:
+        incident.severity_override = payload.severity
+        incident.severity = Severity(payload.severity or incident.calculated_severity)
+    if payload.assigned_to not in (None, principal.email, incident.assigned_to):
+        raise HTTPException(status_code=422, detail="Only the owner can be assigned")
+    if "assigned_to" in payload.model_fields_set:
+        incident.assigned_to = payload.assigned_to
     incident.decision_rationale = payload.rationale
     incident.updated_at = datetime.now(timezone.utc)
-    audit(db, principal, "incident.triaged", "incident", incident.id, {"from": previous, "to": payload.status, "rationale": payload.rationale})
+    audit(db, principal, "incident.triaged", "incident", incident.id, {
+        "from": previous, "to": payload.status, "rationale": payload.rationale,
+        "previous_assignment": previous_assignment, "assigned_to": incident.assigned_to,
+        "severity_override": incident.severity_override, "previous_severity": previous_severity, "severity": incident.severity.value,
+    })
     db.commit()
     return incident
 
@@ -413,22 +383,29 @@ def grounded_analysis(incident_id: str, db: Session = Depends(get_db), principal
 @app.post("/api/v1/incidents/{incident_id}/capture", status_code=202)
 def request_capture(incident_id: str, db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> dict:
     require_analyst(principal)
-    if not get_settings().capture_enabled:
-        raise HTTPException(status_code=409, detail="Isolated capture is disabled")
-    incident = db.scalar(select(Incident).where(Incident.id == incident_id, Incident.tenant_id == principal.tenant_id))
-    if not incident:
-        raise HTTPException(status_code=404, detail="Incident not found")
-    job = BackgroundJob(tenant_id=principal.tenant_id, job_type="capture_url", payload={"incident_id": incident.id, "url": f"https://{incident.domain}"})
-    db.add(job)
-    audit(db, principal, "capture.requested", "incident", incident.id)
-    db.commit()
-    return {"job_id": job.id, "status": "queued"}
+    raise HTTPException(status_code=409, detail="Capture worker unavailable")
+
+
+def public_checkpoint(connector):
+    if connector.connector_type in {HISTORY, WAYBACK}:
+        return {k: connector.checkpoint.get(k) for k in ("brands", "window_days")}
+    if connector.connector_type in {"urlscan", "urlscan_titles"} and "brands" in connector.checkpoint:
+        return {**connector.checkpoint, "brands": {
+            bid: {k: v for k, v in data.items() if k != "infrastructure"}
+            for bid, data in connector.checkpoint["brands"].items()}}
+    if connector.connector_type != "visual_similarity":
+        return connector.checkpoint
+    return {"brands": {key: {k: v for k, v in row.items() if k not in ("reference", "done", "screens", "alerts")}
+                       for key, row in connector.checkpoint.get("brands", {}).items()}}
 
 
 @app.get("/api/v1/connectors")
 def list_connectors(db: Session = Depends(get_db), principal: Principal = Depends(require_principal)) -> list[dict]:
     connectors = db.scalars(select(SourceConnector).where(SourceConnector.tenant_id == principal.tenant_id).order_by(SourceConnector.connector_type)).all()
-    return [{"id": item.id, "type": item.connector_type, "enabled": item.enabled, "status": item.status, "checkpoint": item.checkpoint, "observations_seen": item.observations_seen, "last_success_at": item.last_success_at, "last_error": item.last_error} for item in connectors]
+    if settings.desktop_monitor:
+        from .reports import REPORT_SOURCES
+        connectors = [item for item in connectors if item.connector_type in REPORT_SOURCES or item.connector_type in {"visual_similarity", HISTORY, WAYBACK}]
+    return [{"id": item.id, "type": item.connector_type, "enabled": item.enabled and item.connector_type != "urlhaus", "status": "unavailable" if item.connector_type == "urlhaus" else item.status, "checkpoint": public_checkpoint(item), "observations_seen": item.observations_seen, "last_success_at": item.last_success_at, "last_error": item.last_error} for item in connectors]
 
 
 @app.patch("/api/v1/connectors/{connector_id}")
@@ -437,11 +414,13 @@ def update_connector(connector_id: str, payload: ConnectorUpdate, db: Session = 
     connector = db.scalar(select(SourceConnector).where(SourceConnector.id == connector_id, SourceConnector.tenant_id == principal.tenant_id))
     if not connector:
         raise HTTPException(status_code=404, detail="Connector not found")
+    if connector.connector_type == "urlhaus":
+        raise HTTPException(status_code=409, detail="URLhaus polling unavailable")
     connector.enabled = payload.enabled
     connector.status = "configured" if connector.enabled else "disabled"
     audit(db, principal, "connector.updated", "source_connector", connector.id, {"enabled": connector.enabled, "type": connector.connector_type})
     db.commit()
-    return {"id": connector.id, "type": connector.connector_type, "enabled": connector.enabled, "status": connector.status, "checkpoint": connector.checkpoint, "observations_seen": connector.observations_seen, "last_success_at": connector.last_success_at, "last_error": connector.last_error}
+    return {"id": connector.id, "type": connector.connector_type, "enabled": connector.enabled, "status": connector.status, "checkpoint": public_checkpoint(connector), "observations_seen": connector.observations_seen, "last_success_at": connector.last_success_at, "last_error": connector.last_error}
 
 
 @app.get("/api/v1/audit-events", response_model=list[AuditEventView])
@@ -476,7 +455,7 @@ def safe_settings(_: Principal = Depends(require_principal)) -> dict:
     current = get_settings()
     return {
         "environment": current.environment,
-        "capture_enabled": current.capture_enabled,
+        "capture_enabled": False,
         "detector_version": DETECTOR_VERSION,
         "max_generated_candidates": current.max_generated_candidates,
         "discovery_brand_batch_size": current.discovery_brand_batch_size,
