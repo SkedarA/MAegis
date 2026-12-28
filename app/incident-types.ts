@@ -2,6 +2,16 @@ export type IncidentSeverity = "Informational" | "Low" | "Medium" | "High" | "Cr
 export type IncidentStatus = "New" | "Investigating" | "Likely Abuse" | "Confirmed" | "False Positive" | "Monitoring" | "Closed";
 
 export type Incident = {
+  brandId?: string;
+  projectId?: string;
+  campaignKey?: string;
+  infrastructureKeys?: string[];
+  visualCampaignKey?: string;
+  category?: { shared_with?: Record<string, string>; app_download?: boolean; screenshot_scan?: string; priority?: string; priority_reason?: string; previous_type?: string; previous_date?: string; hosting: string; page_type: string; page_source: string; page_date?: string | null; page_scan?: string | null; page_capture?: string | null };
+  investigationId?: string;
+  calculatedSeverity?: string;
+  severityOverride?: string | null;
+  rationale?: string | null;
   id: string;
   domain: string;
   brand: string;

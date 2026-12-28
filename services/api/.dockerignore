@@ -1,0 +1,12 @@
+*
+!pyproject.toml
+!alembic.ini
+!app/
+!app/**
+!migrations/
+!migrations/**
+**/__pycache__
+**/*.pyc
+**/.env*
+**/*.sqlite*
+**/*.key

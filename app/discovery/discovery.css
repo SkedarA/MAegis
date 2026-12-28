@@ -1,0 +1,35 @@
+.discovery-grid { display:grid; grid-template-columns:minmax(0,2fr) minmax(314px,1fr); align-items:start; gap:16px; margin-top:16px; }
+.source-directory { min-width:0; }
+.source-directory .filters { flex-wrap:wrap; padding:12px 18px; background:#f6f7f2; border-block:1px solid var(--line); }
+.source-directory .filters button { font-size:12px; color:var(--soft); height:30px; }
+.source-directory .filters button.selected { background:#223b31; color:white; }
+.source-directory .filters button span { color:inherit; }
+.discovery-source { padding:18px 22px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:start; }
+.discovery-source + .discovery-source { border-top:1px solid var(--line); }
+.discovery-source .secondary-button { min-width:80px; min-height:34px; padding:7px 12px; }
+.source-heading { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.source-heading h3 { font-size:15px; letter-spacing:-.025em; }
+.source-heading .ops-state { font-size:10px; padding:3px 7px; border-radius:4px; }
+.discovery-source p { margin:6px 0 0; font-size:12px; color:var(--soft); line-height:1.55; }
+.discovery-source .ops-error { color:#9a481d; }
+.discovery-source summary { margin-top:8px; cursor:pointer; font-size:12px; color:#315c47; font-weight:600; }
+.discovery-source details[open] p { padding:8px 12px; background:#f2f5ee; }
+.discovery-worker { background:#172a24; color:#fff; }
+.discovery-worker .eyebrow { color:#bad1c5; }
+.discovery-worker h2 { font-size:22px; margin:6px 0 16px; letter-spacing:-.04em; }
+.discovery-worker dl { margin:0; }
+.discovery-worker dl div { display:flex; gap:10px; justify-content:space-between; padding:12px 0; border-top:1px solid #385046; font-size:12px; }
+.discovery-worker dt { color:#cad7d1; }
+.discovery-worker dd { text-align:right; margin:0; font-variant-numeric:tabular-nums; }
+.discovery-worker button { background:var(--accent); color:#172a24; padding:12px; font-size:13px; font-weight:600; margin-top:9px; width:100%; border:0; border-radius:4px; }
+.discovery-grid .operations-feed h2 { font-size:17px; }
+@media(max-width:1100px) {
+  .discovery-grid { grid-template-columns:minmax(0,1fr); }
+  .discovery-worker button { display:none; }
+}
+@media(max-width:560px) {
+  .discovery-source { padding:16px; gap:8px; }
+  .discovery-source .secondary-button { min-width:64px; padding:6px; }
+  .source-directory .filters { padding:10px; }
+  .source-directory .filters button { padding:0 6px; }
+}

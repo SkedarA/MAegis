@@ -1,0 +1,11 @@
+[Unit]
+Description=MAegis private database backup
+After=docker.service maegis.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/maegis
+UMask=0077
+ExecStart=/usr/bin/bash /opt/maegis/deploy/backup-postgres.sh
+TimeoutStartSec=1h

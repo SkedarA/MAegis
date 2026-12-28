@@ -18,11 +18,21 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
 
   api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: local-ci
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MAEGIS_TEST_DATABASE_URL: postgresql+psycopg://postgres:local-ci@127.0.0.1:5432/postgres
     defaults:
       run:
         working-directory: services/api
@@ -33,10 +43,28 @@ jobs:
       - run: pip install -e '.[test]'
       - run: pytest
 
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install ./services/capture
+      - run: python -m unittest discover -s services/capture
+
   containers:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose config --quiet
+      - run: docker compose --env-file .env.example config --quiet
       - run: docker compose --env-file .env.production.example -f deploy/compose.production.yml config --quiet
-      - run: docker build -f services/api/Dockerfile services/api
+      - run: bash -n deploy/backup-postgres.sh && bash -n deploy/verify-backup.sh
+      - name: Verify the private stack, disposable restore and worker network with a local fixture
+        run: bash tests/compose-smoke.sh
+
+  server-migration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify empty server startup and disposable backup recovery
+        run: bash tests/server-migration.sh

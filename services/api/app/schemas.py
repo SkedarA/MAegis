@@ -20,6 +20,7 @@ class BrandCreate(BaseModel):
 
 
 class BrandView(BaseModel):
+    project_id: str
     model_config = ConfigDict(from_attributes=True)
     id: str
     name: str
@@ -71,6 +72,7 @@ class SubmissionCreate(BaseModel):
 
 
 class TriageUpdate(BaseModel):
+    reopen: bool = False
     status: Literal["investigating", "likely_abuse", "confirmed", "false_positive", "monitoring", "closed"]
     severity: Literal["informational", "low", "medium", "high", "critical"] | None = None
     assigned_to: str | None = Field(default=None, max_length=160)
@@ -147,6 +149,9 @@ class IncidentView(BaseModel):
     title: str
     status: str
     severity: str
+    calculated_severity: str
+    severity_override: str | None
+    decision_rationale: str | None
     risk_score: float
     confidence: float
     summary: str

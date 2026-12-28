@@ -18,7 +18,7 @@ export async function POST(request: Request, context: Context) {
   const payload = {
     status: input.status,
     severity: input.severity || null,
-    assigned_to: typeof input.assignedTo === "string" && input.assignedTo.trim() ? input.assignedTo.trim() : null,
+    reopen: input.reopen === true,
     rationale: input.rationale.trim(),
   };
   try {

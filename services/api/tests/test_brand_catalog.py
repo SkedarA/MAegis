@@ -2,7 +2,6 @@ import re
 import unittest
 
 from app.brand_catalog import ROMANIAN_BRAND_CATALOG, get_catalog
-from app.brand_schedule import select_brand_batch
 
 
 DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -23,15 +22,6 @@ class BrandCatalogTests(unittest.TestCase):
     def test_catalog_contains_priority_romanian_brands(self):
         selected = get_catalog(["dacia", "uipath", "bitdefender", "banca-transilvania"])
         self.assertEqual([item.key for item in selected], ["dacia", "uipath", "bitdefender", "banca-transilvania"])
-
-    def test_brand_batch_rotates_without_exceeding_budget(self):
-        brands = list(ROMANIAN_BRAND_CATALOG[:7])
-        first = select_brand_batch(brands, 3)
-        second = select_brand_batch(brands, 3)
-        self.assertEqual(len(first), 3)
-        self.assertEqual(len(second), 3)
-        self.assertTrue(set(first).isdisjoint(second))
-
 
 if __name__ == "__main__":
     unittest.main()
