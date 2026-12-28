@@ -143,12 +143,10 @@ def session(folder, test=False):
             projects = client.get("projects").raise_for_status().json()
             if not projects.get("desktop") or bool(projects.get("monitor")) != monitor:
                 raise RuntimeError("Unexpected desktop workspace mode")
-            seed = not monitor and not (folder/"initialized").exists()
-            for name in ("Superbet", "NetBet", "Betano"):
-                if seed and not any(row["protected_name"] == name for row in projects["projects"]):
-                    client.post("projects", json=dict(name=name, protected_name=name, status="paused", market="RO",
-                                official_domains=[name.lower()+".ro"],
-                                keywords=["casino","cazino","games","pariuri","bonus","romania"])).raise_for_status()
+            if test and not monitor and not projects["projects"]:
+                client.post("projects", json=dict(name="Northhaven", protected_name="Northhaven",
+                            status="paused", market="RO", official_domains=["northhaven.test"],
+                            keywords=["support", "login"])).raise_for_status()
             (folder/"initialized").touch()
 
         pw = stack.enter_context(sync_playwright())
@@ -165,11 +163,11 @@ def session(folder, test=False):
             expect(page.locator(".operational-banner")).not_to_contain_text("pending", timeout=20000)
             expect(page.locator(".operational-banner")).not_to_contain_text("Local review")
         else:
-            page.get_by_text("Check domains", exact=True).first.wait_for(timeout=15000)
+            page.get_by_role("button", name="+ New project").wait_for(timeout=15000)
         if not test:
             (folder/"last-launch.txt").write_text(str(os.getpid()), encoding="ascii")
         if test:
-            row = page.locator("article.project-row").filter(has_text="Superbet")
+            row = page.locator("article.project-row").filter(has_text="Northhaven")
             if test == 1:
                 row.get_by_text("Edit scope").click()
                 selector = page.get_by_label("Country or region")
@@ -179,7 +177,7 @@ def session(folder, test=False):
             expect(row.locator(".market-label")).to_contain_text("United Kingdom")
             row.get_by_text("Check domains").click()
             if test == 1:
-                page.locator(".domain-import textarea").fill("https://superbet-login.test/private?token=hidden-value\nsuperbet-login.test\nsuperbet.ro")
+                page.locator(".domain-import textarea").fill("https://northhaven-login.test/private?token=hidden-value\nnorthhaven-login.test\nnorthhaven.test")
                 page.get_by_text("Check and save",exact=True).click()
                 page.get_by_text("1 duplicates skipped",exact=False).wait_for()
                 expect(page.locator(".observed-row")).to_have_count(2)

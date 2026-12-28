@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { projectRequest } from "../projects/shared";
 
-const initial = "casino, cazino, games, pariuri, bonus, romania";
+const initial = "shop, delivery, bank, school, invest, france";
 const actions = { alert: "Would alert", review: "Review only", miss: "No match" };
 type Score = { score: number; action: keyof typeof actions; reasons: { points: number; text: string }[] };
 type Decision = {

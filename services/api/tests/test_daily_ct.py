@@ -86,7 +86,7 @@ def test_daily_ct_rejects_bad_redirect_or_checksum(tmp_path, host):
 
 def test_ct_digit_prefilter_matches_visual_substitutions_only():
     from app.reports import prefilter
-    pattern = prefilter("netbet", visual_digits=True)
-    assert pattern.search("n37837")
-    assert pattern.search("nettbet")
+    pattern = prefilter("metbet", visual_digits=True)
+    assert pattern.search("m37837")
+    assert pattern.search("mettbet")
     assert not pattern.search("1234567890")

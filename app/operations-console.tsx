@@ -15,7 +15,7 @@ type AuditEvent = { id: string; actor: string; action: string; resource_type: st
 type OperationalSettings = { environment: string; capture_enabled: boolean; detector_version: string; max_generated_candidates: number; discovery_brand_batch_size: number; discovery_dns_batch_size: number; discovery_rdap_batch_size: number; fresh_registration_max_age_days: number; discovery_poll_interval_seconds: number; worker_health_stale_seconds: number };
 
 const META: Record<Section, { eyebrow: string; title: string; description: string }> = {
-  published: { eyebrow: "Investigations / Casino & betting", title: "Published disputes", description: "Historical WIPO decisions involving Romanian domains, Romanian branding and international cases for comparison. Current ownership and site activity are unknown." },
+  published: { eyebrow: "Investigations / Domain disputes", title: "Published disputes", description: "Historical WIPO decisions covering retail, financial services, logistics and automotive brands. Current ownership and site activity are unknown." },
   domains: { eyebrow: "Detection", title: "Observed domains", description: "Recheck saved observations using current rules. Reviewing this list makes no external requests to the domains." },
   inbox: { eyebrow: "Monitoring", title: "Inbox", description: "Daily digests and priority findings from your monitoring projects." },
   investigations: { eyebrow: "Case management", title: "Investigations", description: "Group related findings, compare evidence and record decisions." },

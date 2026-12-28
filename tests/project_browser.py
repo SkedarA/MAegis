@@ -234,8 +234,8 @@ def exercise(page, url, restart_api, deliver_fixture):
     page.goto(url + "/investigations")
     page.get_by_text("Published disputes", exact=False).click()
     expect(page.locator(".dispute-row")).to_have_count(12)
-    expect(page.locator(".dispute-details a")).to_have_attribute("href", "https://www.wipo.int/amc/en/domains/decisions/pdf/2026/dro2026-0009.pdf")
-    expect(page.locator(".outcome-alert")).to_have_count(4)
+    expect(page.locator(".dispute-details a")).to_have_attribute("href", "https://www.wipo.int/amc/en/domains/decisions/text/2011/dro2011-0010.html")
+    expect(page.locator(".outcome-alert")).to_have_count(5)
     button("Romania").click()
     expect(page.locator(".dispute-row")).to_have_count(5)
     expect(page.locator(".outcome-alert")).to_have_count(1)
@@ -244,9 +244,9 @@ def exercise(page, url, restart_api, deliver_fixture):
     field("Test keywords on these decisions").fill("")
     button("Run replay").click()
     expect(page.locator(".outcome-alert")).to_have_count(0)
-    field("Search published cases").fill("NetBet")
+    field("Search published cases").fill("LEGO")
     expect(page.locator(".dispute-row")).to_have_count(2)
-    expect(page.locator(".dispute-details a")).to_have_attribute("href", "https://www.wipo.int/amc/en/domains/decisions/pdf/2024/d2024-2048.pdf")
+    expect(page.locator(".dispute-details a")).to_have_attribute("href", "https://www.wipo.int/amc/en/domains/decisions/text/2011/dro2011-0010.html")
 
 
 def main():

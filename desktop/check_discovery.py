@@ -20,7 +20,7 @@ def run_worker(retry):
     if not retry:
         with w.SessionLocal() as db:
             brand = w.live_brands(db, w.get_settings().tenant_id)[0]
-            assert brand.keywords == ["casino"]
+            assert brand.keywords == ["tracking"]
             asyncio.run(w.scan_saved(db, brand))
 
     for source in (
@@ -29,7 +29,7 @@ def run_worker(retry):
     ):
         source.fetch = AsyncMock(return_value=([], {}))
     ct = w.CertificateTransparencyConnector
-    observation = ct.observation(ct.name, "novabet-casino.test", {"id": 12})
+    observation = ct.observation(ct.name, "novaparcel-tracking.test", {"id": 12})
     ct.fetch = AsyncMock(return_value=([observation], {})) if retry else AsyncMock(side_effect=TimeoutError())
     if not retry:
         asyncio.run(w.poll_live_sources())
@@ -73,9 +73,9 @@ def check():
         page.set_default_timeout(12000)
         page.goto(web+"/projects")
         page.get_by_text("+ New project", exact=True).click()
-        page.get_by_label("Project name", exact=True).fill("NovaBet")
-        page.get_by_label("Official domains", exact=True).fill("novabet.test")
-        page.get_by_role("button", name="+ casino").click()
+        page.get_by_label("Project name", exact=True).fill("NovaParcel")
+        page.get_by_label("Official domains", exact=True).fill("novaparcel.test")
+        page.get_by_role("button", name="+ tracking").click()
         page.get_by_role("button", name="Start monitoring").click()
         page.locator(".scan-progress").wait_for()
         subprocess.run([PYTHON, "-m", "desktop.check_discovery", "initial"], env=env, check=True)

@@ -825,8 +825,8 @@ def test_published_disputes_replay_is_offline_and_private(client, database, monk
     client.headers.update(HEADERS)
     assert client.post(path, json={"domain": "example.test"}).status_code == 422
     assert client.post(path, json={"keywords": ["x"] * 31}).status_code == 422
-    result = client.post(path, json={"keywords": ["Casino", "casino", "games", "romania"]}).json()
-    assert result["keywords"] == ["casino", "games", "romania"]
+    result = client.post(path, json={"keywords": ["Shop", "shop", "delivery", "bank", "school", "invest", "france"]}).json()
+    assert result["keywords"] == ["shop", "delivery", "bank", "school", "invest", "france"]
     assert result["version"] == DETECTOR_VERSION
     rows = result["cases"]
     assert len({row["ref"] for row in rows}) == len(rows) == 12
@@ -836,9 +836,9 @@ def test_published_disputes_replay_is_offline_and_private(client, database, monk
         url = urlparse(row["url"])
         assert url.scheme == "https" and url.netloc == "www.wipo.int"
         assert url.path.split("/")[-1].split(".")[0] == row["ref"].lower()
-    assert {row["ref"] for row in rows if row["consent"]} == {"DRO2016-0013"}
+    assert not any(row["consent"] for row in rows)
     assert {row["ref"] for row in rows if row["replay"]["action"] == "alert"} == {
-        "DRO2026-0009", "D2026-0594", "D2026-0665", "D2026-2795",
+        "DRO2012-0008", "D2020-1985", "D2015-1920", "D2021-2222", "D2013-1156",
     }
     reset = client.post(path, json={}).json()
     assert all(row["baseline"] == row["replay"] for row in reset["cases"])

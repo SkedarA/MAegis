@@ -6,17 +6,17 @@ from app.screenshot_review import cues, findings, match
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("Betano App\nDownload", True), ("Betano App\nDownload our app", True),
-    ("Betano APP\nAPK", False), ("Betano App\nNo download required", False),
-    ("Betano App\nFara descarcare, fara APK", False),
-    ("Betano App\nGallery Reviews Contacts", False),
-    ("Betano App\nBaixar", True),
+    ("Lumora App\nDownload", True), ("Lumora App\nDownload our app", True),
+    ("Lumora APP\nAPK", False), ("Lumora App\nNo download required", False),
+    ("Lumora App\nFara descarcare, fara APK", False),
+    ("Lumora App\nGallery Reviews Contacts", False),
+    ("Lumora App\nBaixar", True),
 ])
 def test_prompt(text, expected):
-    branded, blocked, download, app, _ = cues(text, "betano")
+    branded, blocked, download, app, _ = cues(text, "lumora")
     assert branded and app and not blocked and download == expected
-    assert not cues("OtherBetano App Download", "betano")[0]
-    assert cues("Betano App Download Just a moment", "betano")[1]
+    assert not cues("OtherLumora App Download", "lumora")[0]
+    assert cues("Lumora App Download Just a moment", "lumora")[1]
 
 
 def test_pairs_and_separate_download_indicator():

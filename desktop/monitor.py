@@ -65,13 +65,6 @@ if not path.exists():
                 expected = {r[0] for r in db.execute("select id from projects where tenant_id='maegis-desktop'")}
             if not expected.issubset({r["id"] for r in portfolio["projects"]}):
                 raise RuntimeError("Docker workspace does not match the desktop projects")
-            for row in portfolio["projects"]:
-                brand = row["protected_name"].lower()
-                if (brand in {"superbet", "netbet", "betano"} and row["status"] == "paused"
-                        and row["name"] == row["protected_name"] and row["official_domains"] == [brand+".ro"]):
-                    body = {k: row[k] for k in ("name", "protected_name", "keywords", "official_domains")}
-                    client.put("projects/"+row["id"], json=dict(body, status="active")).raise_for_status()
-                    print("Enabled", row["name"])
         if not key.exists():
             pending.rename(key)
         marker.touch()

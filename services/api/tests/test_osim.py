@@ -5,7 +5,7 @@ def test_registration_not_owner_or_application():
     pdf = """Cover\f(210) M 2024 00007 (111)123456
 (732) OTHER COMPANY
 (540)
-\u0218uper-Bet
+\u0218ample-Lab
 (531) Logo
 (511) Services
 41. Entertainment
@@ -18,7 +18,7 @@ Test Application
 """
     entries = list(osim.records(pdf, False))
     assert len(entries) == 1
-    assert entries[0] == dict(name="\u0218uper-Bet", key="superbet", filing="M 2024 00007",
+    assert entries[0] == dict(name="\u0218ample-Lab", key="samplelab", filing="M 2024 00007",
                               registration="123456", classes=[41], page=2)
     filings = list(osim.records(pdf, True))
     assert len(filings) == 1 and filings[0]["registration"] is None

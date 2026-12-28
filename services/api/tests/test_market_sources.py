@@ -12,7 +12,7 @@ def test_candidates_are_local_bounded_and_normalized():
     assert sources.candidates("Vela Bet", "RO")[:4] == [
         "velabet.ro", "velabet.com.ro", "velabet.com", "velabet.net"]
     assert "vela-bet.co.uk" in sources.candidates("Vela Bet", "GB")
-    assert sources.candidates("Superbet", "GLOBAL") == ["superbet.com", "superbet.net"]
+    assert sources.candidates("Example", "GLOBAL") == ["example.com", "example.net"]
     assert len(sources.candidates("A " * 63, "GB")) == 4
 
 

@@ -66,5 +66,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Restore a disposable desktop workspace and verify the private server
+      - name: Verify empty server startup and disposable backup recovery
         run: bash tests/server-migration.sh

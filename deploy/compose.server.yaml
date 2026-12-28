@@ -4,7 +4,6 @@ services:
   api:
     image: maegis-server-monitor:local
     ports: !reset []
-    command: ["sh", "-ec", "test -s /data/workspace.sqlite || { echo 'Restore the workspace first' >&2; exit 1; }; alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     environment:
       MAEGIS_OWNER_EMAIL: ${MAEGIS_OWNER_EMAIL:?Set owner email}
       MAEGIS_CORS_ORIGINS: ""

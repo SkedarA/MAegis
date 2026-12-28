@@ -22,8 +22,8 @@ def verify(path):
     try:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("Invalid SQLite snapshot")
-        if db.execute("SELECT DISTINCT tenant_id FROM projects").fetchall() != [("maegis-desktop",)]:
-            raise ValueError("Expected a single populated desktop monitoring workspace")
+        if db.execute("SELECT DISTINCT tenant_id FROM projects").fetchall() not in ([], [("maegis-desktop",)]):
+            raise ValueError("Expected a single monitoring workspace")
         return {table: db.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in TABLES}
     finally:
         db.close()
