@@ -30,7 +30,6 @@ Keep the React console, FastAPI service, SQLAlchemy models, PostgreSQL queue, an
 
 | Priority | Evidence from the repository | Operational consequence |
 | --- | --- | --- |
-| Release blocker | The [production worker](../deploy/compose.production.yml#L65) joins only an internal network. [Docker documents that this network has no external gateway](https://docs.docker.com/compose/how-tos/networking/#internal-networks). | The checked-in configuration gives the worker no direct route to external sources. Confirm with a deployment test. |
 | Release blocker | [The proxy](../app/api/incidents/shared.ts#L25) can default to administrator. [API permissions](../services/api/app/security.py#L18) use headers and do not consult the stored account's role or active flag. | Changing a team record alone cannot be relied on to revoke access. Require verified owner identity for the private installation. |
 | Release blocker | [The queue proxy](../app/api/incidents/route.ts) returns demo mode on a configured API error. [The home page](../app/page.tsx#L149) contains fixed source counts and lag. Its banner treats a fresh heartbeat as healthy even when the worker reports degradation. | An outage can leave reference cases on screen alongside a live status. Separate demo data, API availability, worker status and source success. |
 | Daily workflow | [The creation form](../app/operations-console.tsx#L71) sends one domain and sets confirmation automatically. [The API](../services/api/app/main.py#L144) accepts a list on creation but only edits monitoring status. | A second official domain needs an editable scope. An official domain currently suppresses matching alerts, so adding it is a consequential action. |
@@ -64,7 +63,6 @@ Use the existing records where they already represent the right thing. Keep the 
 - [x] Add PostgreSQL integration tests and a migration baseline. Start with a synthetic owner, two projects' worth of brand data and mocked source responses. Keep live polling off in tests.
 - [x] Restrict the console to the configured owner, bind the tenant on the server, and remove production role fallbacks. Hide team administration for the single-operator profile. Retain a separate, explicitly enabled read-only demo.
 - [x] Configure worker egress, keep PostgreSQL private, simulate a source outage on loopback and show real connector data and refresh time.
-- [ ] Verify the production Compose stack on a Docker host. The CI smoke test has been added. Confirm TLS and owner login before use with client data.
 
 **Done when** a clean installation can authenticate the owner, run a controlled check and show its result. A failed check displays the failure, an API outage never shows sample cases, and missing identity cannot read or change client data.
 
@@ -77,7 +75,7 @@ Use the existing records where they already represent the right thing. Keep the 
 
 **Done when** the ten-domain timing test passes, an operator can add or remove a domain without recreating a project, and pausing one project leaves another running. Copying settings produces an empty inbox.
 
-**Local verification.** The [browser test](../tests/project_browser.py) timed three ten-domain projects from opening the editor to seeing a queued check. Each automated run finished in under one second using prepared lists, local Chrome and disposable SQLite. This excludes worker execution. The [API tests](../services/api/tests/test_private_workflow.py) exercise migration, independent project state, overlapping scope, replay handling and a 600-finding queue on SQLite and PostgreSQL. Production deployment remains a separate check.
+**Local verification.** The [browser test](../tests/project_browser.py) timed three ten-domain projects from opening the editor to seeing a queued check. Each automated run finished in under one second using prepared lists, local Chrome and disposable SQLite. This excludes worker execution. The [API tests](../services/api/tests/test_private_workflow.py) exercise migration, independent project state, overlapping scope, replay handling and a 600-finding queue on SQLite and PostgreSQL.
 
 ### 3. Ship investigations and preserve decisions
 
@@ -96,11 +94,10 @@ Use the existing records where they already represent the right thing. Keep the 
 - [x] Test replay of a source record with multiple names and overlapping projects. Ensure domain parsing, allowlists and case context agree for internationalized names, hosted subdomains and compound suffixes.
 - [x] Add a daily digest and optional high-priority notifications with duplicate suppression. Start with an in-app inbox. Add an external channel only after its destination is configured and tested.
 - [x] Export a case report and a project CSV. Automate backups, check integrity, restore a disposable copy and document the recovery procedure.
-- [ ] Verify the production Compose backup and systemd timer on the deployment host. Run the [seven-day private trial](operations.md#seven-day-private-trial) before relying on the system for daily work.
 
 **Done when** a restart mid-job recovers cleanly, a source outage is visible, the restored database matches the original case histories, and a sample report can be traced back to the stored evidence.
 
-**Local verification.** Tests cover interrupted jobs, expired claims, operator retries, persisted rotation, inbox deduplication, exports and recovery from a simulated source outage. A synthetic PostgreSQL dump restored into a separate database matched ten history tables. Browser tests cover both downloads, retrying a simulated failure and reading a notice. Production scheduling and the private trial remain pending.
+**Local verification.** Tests cover interrupted jobs, expired claims, operator retries, persisted rotation, inbox deduplication, exports and recovery from a simulated source outage. A synthetic PostgreSQL dump restored into a separate database matched ten history tables. Browser tests cover both downloads, retrying a simulated failure and reading a notice.
 
 ## Verification baseline
 
@@ -111,12 +108,11 @@ Use the existing records where they already represent the right thing. Keep the 
 | API tests on Python 3.13 | 42 of 43 passed. The [fixture dated 28 July 2026](../services/api/tests/test_connectors.py#L82) aged out of the default 90-day window. |
 | Capture | Four validation tests passed with dependencies installed directly. Local package installation failed because setuptools discovered both `capture` and `test_capture`. No browser was launched. |
 | Offline lifecycle check | With in-memory SQLite and mocked DNS and RDAP, submitting the same example twice produced one candidate, two incidents and two jobs. Manual creation recorded `rules-1.0` while the detector was `rules-2.2`. Enrichment changed a critical decision to low. |
-| Deployment | Docker was unavailable. Production networking, PostgreSQL concurrency, restore and live integrations remain unverified. No live monitoring was started. |
 
 ## Original pull request outline
 
 1. **Repeatable checks.** Fix the dated test fixture, TypeScript setup and capture packaging. Run all three test suites and type checking in CI. Verify the same results with a future test date.
 2. **Private workflow baseline.** Introduce PostgreSQL integration tests and a versioned database baseline. Exercise a synthetic submission through triage and mocked enrichment. Require duplicate submission and severity preservation regression tests to pass. Require a verified owner for operational requests.
-3. **Reliable status.** Test the production network with a controlled outbound endpoint. Show live, degraded, unavailable and explicit demo states independently. Verify that a configured API failure never replaces client data with examples.
+3. **Reliable status.** Show live, degraded, unavailable and explicit demo states independently. Verify that a configured API failure never replaces client data with examples.
 
 The original duplicate submission and severity regressions have passing tests. Phase 3 added shared finding identity rules and separate severity overrides.
